@@ -1,11 +1,9 @@
-// ignore_for_file: unnecessary_underscores
-
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/scheduler.dart';
 import 'dart:math';
 
-import '../Authentication/login_page.dart';
+//import '../Authentication//login_page.dart';
 import 'community_create_page.dart';
 import 'community_detail_page.dart';
 
@@ -151,7 +149,7 @@ class _SeasonalFallingPetalsAnimationState
 
   void _updatePetals() {
     // Add new petals occasionally
-    if (_random.nextDouble() < 0.15) {
+    if (_random.nextDouble() < 0.08) {
       _petals.add(
         _SeasonalPetal(
           x: _random.nextDouble() * MediaQuery.of(context).size.width,
@@ -349,7 +347,7 @@ class _CommunityListPageState extends State<CommunityListPage>
         _seasonController.reset();
 
         // Schedule next season change
-        Future.delayed(const Duration(seconds: 4), () {
+        Future.delayed(const Duration(seconds: 9), () {
           if (mounted) {
             _cycleSeason();
           }
@@ -397,32 +395,6 @@ class _CommunityListPageState extends State<CommunityListPage>
     }).toList();
   }
 
-  Future<void> _logout() async {
-    try {
-      await supabase.auth.signOut();
-      if (mounted) {
-        Navigator.pushReplacement(
-          context,
-          PageRouteBuilder(
-            pageBuilder: (_, _, _) => const LoginPage(),
-            transitionsBuilder: (_, animation, _, child) =>
-                FadeTransition(opacity: animation, child: child),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Failed to log out'),
-            backgroundColor: Colors.red[600],
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
   Widget _buildEnhancedCommunityCard(
     Map<String, dynamic> community,
     int index,
@@ -455,22 +427,23 @@ class _CommunityListPageState extends State<CommunityListPage>
                   final refreshed = await Navigator.push(
                     context,
                     PageRouteBuilder(
-                      pageBuilder: (_, _, _) =>
+                      pageBuilder: (context, animation, secondaryAnimation) =>
                           CommunityDetailPage(community: community),
-                      transitionsBuilder: (_, animation, __, child) =>
-                          SlideTransition(
-                            position:
-                                Tween<Offset>(
-                                  begin: const Offset(1, 0),
-                                  end: Offset.zero,
-                                ).animate(
-                                  CurvedAnimation(
-                                    parent: animation,
-                                    curve: Curves.easeOutCubic,
-                                  ),
-                                ),
-                            child: child,
-                          ),
+                      transitionsBuilder:
+                          (context, animation, secondaryAnimation, child) =>
+                              SlideTransition(
+                                position:
+                                    Tween<Offset>(
+                                      begin: const Offset(1, 0),
+                                      end: Offset.zero,
+                                    ).animate(
+                                      CurvedAnimation(
+                                        parent: animation,
+                                        curve: Curves.easeOutCubic,
+                                      ),
+                                    ),
+                                child: child,
+                              ),
                     ),
                   );
                   if (refreshed == true) _refreshList();
@@ -541,20 +514,6 @@ class _CommunityListPageState extends State<CommunityListPage>
                             tooltip: _isSearching
                                 ? "Close Search"
                                 : "Search Communities",
-                          ),
-                        ),
-                      ),
-                      AnimatedBuilder(
-                        animation: _pulseController,
-                        builder: (context, child) => Transform.scale(
-                          scale: 1.0 + (_pulseController.value * 0.1),
-                          child: IconButton(
-                            icon: const Icon(
-                              Icons.logout_rounded,
-                              color: Colors.white,
-                            ),
-                            onPressed: _logout,
-                            tooltip: "Logout",
                           ),
                         ),
                       ),
@@ -901,7 +860,7 @@ class _CommunityListPageState extends State<CommunityListPage>
                                   crossAxisCount: 2,
                                   crossAxisSpacing: 12,
                                   mainAxisSpacing: 12,
-                                  childAspectRatio: 0.8,
+                                  childAspectRatio: 0.78,
                                 ),
                             delegate: SliverChildBuilderDelegate(
                               (context, index) => _buildEnhancedCommunityCard(
@@ -935,10 +894,16 @@ class _CommunityListPageState extends State<CommunityListPage>
                           final created = await Navigator.push(
                             context,
                             PageRouteBuilder(
-                              pageBuilder: (_, _, ___) =>
-                                  const CommunityCreatePage(),
-                              transitionsBuilder: (_, animation, __, child) =>
-                                  SlideTransition(
+                              pageBuilder:
+                                  (context, animation, secondaryAnimation) =>
+                                      const CommunityCreatePage(),
+                              transitionsBuilder:
+                                  (
+                                    context,
+                                    animation,
+                                    secondaryAnimation,
+                                    child,
+                                  ) => SlideTransition(
                                     position:
                                         Tween<Offset>(
                                           begin: const Offset(0, 1),
@@ -1073,124 +1038,139 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                 ],
               ),
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(12),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     // Add three-dot menu at top-right
-                    Align(
-                      alignment: Alignment.topRight,
-                      child: PopupMenuButton<String>(
-                        padding: EdgeInsets.zero,
-                        icon: Icon(
-                          Icons.more_vert,
-                          color: widget.theme.primaryColor.withValues(
-                            alpha: 0.6,
+                    SizedBox(
+                      height: 24, // ✅ Change 28 to 24
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: PopupMenuButton<String>(
+                          padding: EdgeInsets.zero,
+                          iconSize: 18, // ✅ Add this line
+                          icon: Icon(
+                            Icons.more_vert,
+                            color: widget.theme.primaryColor.withValues(
+                              alpha: 0.6,
+                            ),
+                            size: 18, // ✅ Change 20 to 18
                           ),
-                          size: 20,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        onSelected: (value) async {
-                          if (value == 'delete') {
-                            final confirm = await showDialog<bool>(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                title: Text(
-                                  'Delete Community?',
-                                  style: TextStyle(
-                                    fontFamily: 'Nunito',
-                                    color: widget.theme.primaryColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          onSelected: (value) async {
+                            if (value == 'delete') {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                builder: (context) => AlertDialog(
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
-                                ),
-                                content: Text(
-                                  'Are you sure you want to delete "${widget.community['name']}"? This action cannot be undone.',
-                                  style: const TextStyle(fontFamily: 'Nunito'),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(context, false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  ElevatedButton(
-                                    onPressed: () =>
-                                        Navigator.pop(context, true),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red,
+                                  title: Text(
+                                    'Delete Community?',
+                                    style: TextStyle(
+                                      fontFamily: 'Nunito',
+                                      color: widget.theme.primaryColor,
                                     ),
-                                    child: const Text('Delete'),
                                   ),
-                                ],
-                              ),
-                            );
-
-                            if (confirm == true) {
-                              try {
-                                await Supabase.instance.client
-                                    .from('communities')
-                                    .delete()
-                                    .eq('id', widget.community['id']);
-
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: const Text(
-                                        'Community deleted successfully',
+                                  content: Text(
+                                    'Are you sure you want to delete "${widget.community['name']}"? This action cannot be undone.',
+                                    style: const TextStyle(
+                                      fontFamily: 'Nunito',
+                                    ),
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    ElevatedButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, true),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.red,
                                       ),
-                                      backgroundColor:
-                                          widget.theme.primaryColor,
-                                      behavior: SnackBarBehavior.floating,
+                                      child: const Text('Delete'),
                                     ),
+                                  ],
+                                ),
+                              );
+
+                              if (confirm == true) {
+                                try {
+                                  // Start delete animation
+                                  _hoverController.reverse();
+
+                                  await _hoverController.animateTo(
+                                    0.0,
+                                    duration: const Duration(milliseconds: 300),
+                                    curve: Curves.easeInBack,
                                   );
-                                  widget.onRefresh();
-                                }
-                              } catch (e) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Failed to delete community',
+                                  await Supabase.instance.client
+                                      .from('communities')
+                                      .delete()
+                                      .eq('id', widget.community['id']);
+
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: const Text(
+                                          'Community deleted successfully',
+                                        ),
+                                        backgroundColor:
+                                            widget.theme.primaryColor,
+                                        behavior: SnackBarBehavior.floating,
                                       ),
-                                      backgroundColor: Colors.red,
-                                      behavior: SnackBarBehavior.floating,
-                                    ),
-                                  );
+                                    );
+                                    widget.onRefresh();
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Failed to delete community',
+                                        ),
+                                        backgroundColor: Colors.red,
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
                                 }
                               }
                             }
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline,
-                                  color: Colors.red[400],
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'Delete',
-                                  style: TextStyle(
-                                    fontFamily: 'Nunito',
+                          },
+                          itemBuilder: (context) => [
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline,
                                     color: Colors.red[400],
+                                    size: 20,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Delete',
+                                    style: TextStyle(
+                                      fontFamily: 'Nunito',
+                                      color: Colors.red[400],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
 
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
 
                     // Community Icon with seasonal colors - tappable
                     Hero(
@@ -1238,8 +1218,12 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                                                     ),
                                                   );
                                                 },
-                                                errorBuilder: (_, __, ___) =>
-                                                    Container(
+                                                errorBuilder:
+                                                    (
+                                                      context,
+                                                      error,
+                                                      stackTrace,
+                                                    ) => Container(
                                                       padding:
                                                           const EdgeInsets.all(
                                                             40,
@@ -1335,8 +1319,8 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                             : null,
                         child: AnimatedContainer(
                           duration: const Duration(seconds: 2),
-                          width: 64,
-                          height: 64,
+                          width: 48,
+                          height: 48,
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               colors: [
@@ -1346,7 +1330,7 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                                 widget.theme.accentColor.withValues(alpha: 0.3),
                               ],
                             ),
-                            borderRadius: BorderRadius.circular(32),
+                            borderRadius: BorderRadius.circular(24),
                             border: Border.all(
                               color: widget.theme.primaryColor.withValues(
                                 alpha: 0.5,
@@ -1366,12 +1350,13 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                           child:
                               widget.community['image_url']?.isNotEmpty == true
                               ? ClipRRect(
-                                  borderRadius: BorderRadius.circular(30),
+                                  borderRadius: BorderRadius.circular(26),
                                   child: Image.network(
                                     widget.community['image_url'],
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) =>
-                                        _buildSeasonalIcon(),
+                                    errorBuilder:
+                                        (context, error, stackTrace) =>
+                                            _buildSeasonalIcon(),
                                   ),
                                 )
                               : _buildSeasonalIcon(),
@@ -1379,7 +1364,7 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                       ),
                     ),
 
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
 
                     // Community Name with seasonal styling
                     Text(
@@ -1387,41 +1372,42 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
                       style: TextStyle(
                         fontFamily: 'Nunito',
                         fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                        fontSize: 15,
                         color: widget.theme.primaryColor.withValues(alpha: 0.9),
                       ),
                       textAlign: TextAlign.center,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
 
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
 
                     // Description
-                    Expanded(
+                    Flexible(
+                      flex: 1,
                       child: Text(
                         widget.community['description'] ??
                             'Growing together in ${widget.theme.name.toLowerCase()}...',
-                        maxLines: 3,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: 'Nunito',
                           color: Colors.grey[600],
-                          fontSize: 12,
-                          height: 1.3,
+                          fontSize: 11,
+                          height: 1.1,
                         ),
                         textAlign: TextAlign.center,
                       ),
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
 
                     // Seasonal Join Button
                     AnimatedContainer(
                       duration: const Duration(seconds: 2),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
+                        horizontal: 12,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
@@ -1475,7 +1461,7 @@ class _EnhancedCommunityCardState extends State<_EnhancedCommunityCard>
   Widget _buildSeasonalIcon() {
     return Icon(
       widget.theme.seasonIcon,
-      size: 36,
+      size: 32,
       color: widget.theme.primaryColor.withValues(alpha: 0.8),
     );
   }

@@ -1,57 +1,289 @@
 // Change the build method to use AnimatedButtonWrapper
 // ...
-// ignore_for_file: use_build_context_synchronously, unnecessary_underscores
+// ignore_for_file: unused_field
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/scheduler.dart';
-import '../community/post/post_like_button.dart';
-import '../community/services/user_cache.dart';
-import '../community/post/new_post_page.dart';
+import '../community//post/post_like_button.dart';
+import '../community//services/user_cache.dart';
+import '../community//post/new_post_page.dart';
 import '../community/post/post_detail_page.dart';
+
+// Seasonal Theme Data
+class SeasonalTheme {
+  final String name;
+  final List<Color> backgroundGradient;
+  final List<Color> cardGradient;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final Color accentColor;
+  final Color treeLeafColor;
+  final Color treeTrunkColor;
+  final List<Color> petalColors;
+  final IconData seasonIcon;
+
+  const SeasonalTheme({
+    required this.name,
+    required this.backgroundGradient,
+    required this.cardGradient,
+    required this.primaryColor,
+    required this.secondaryColor,
+    required this.accentColor,
+    required this.treeLeafColor,
+    required this.treeTrunkColor,
+    required this.petalColors,
+    required this.seasonIcon,
+  });
+}
+
+// Seasonal themes
+final List<SeasonalTheme> seasons = [
+  // Spring
+  const SeasonalTheme(
+    name: "Spring",
+    backgroundGradient: [
+      Color(0xFFE8F5E8),
+      Color(0xFFF0F8E8),
+      Color(0xFFE1F5FE),
+    ],
+    cardGradient: [Color(0xFFE8F5E8), Color(0xFFF1F8E9)],
+    primaryColor: Color(0xFF4CAF50),
+    secondaryColor: Color(0xFF66BB6A),
+    accentColor: Color(0xFF81C784),
+    treeLeafColor: Color(0xFF4CAF50),
+    treeTrunkColor: Color(0xFF8D6E63),
+    petalColors: [
+      Color(0xFFFFB3BA),
+      Color(0xFFFFDFBA),
+      Color(0xFFFFFFBA),
+      Color(0xFFBAFFC9),
+    ],
+    seasonIcon: Icons.local_florist,
+  ),
+  // Summer
+  const SeasonalTheme(
+    name: "Summer",
+    backgroundGradient: [
+      Color(0xFFFFF3E0),
+      Color(0xFFFFF8E1),
+      Color(0xFFE8F5E8),
+    ],
+    cardGradient: [Color(0xFFFFF8E1), Color(0xFFFFFDE7)],
+    primaryColor: Color(0xFFFF9800),
+    secondaryColor: Color(0xFFFFB74D),
+    accentColor: Color(0xFFFFCC02),
+    treeLeafColor: Color(0xFF2E7D32),
+    treeTrunkColor: Color(0xFF6D4C41),
+    petalColors: [
+      Color(0xFFFFE082),
+      Color(0xFFFFCC02),
+      Color(0xFFFF8F00),
+      Color(0xFFFFB74D),
+    ],
+    seasonIcon: Icons.wb_sunny,
+  ),
+  // Autumn
+  const SeasonalTheme(
+    name: "Autumn",
+    backgroundGradient: [
+      Color(0xFFFFE0B2),
+      Color(0xFFFFECB3),
+      Color(0xFFFFCC80),
+    ],
+    cardGradient: [Color(0xFFFFE0B2), Color(0xFFFFECB3)],
+    primaryColor: Color(0xFFFF5722),
+    secondaryColor: Color(0xFFFF7043),
+    accentColor: Color(0xFFFFAB40),
+    treeLeafColor: Color(0xFFFF5722),
+    treeTrunkColor: Color(0xFF5D4037),
+    petalColors: [
+      Color(0xFFFF5722),
+      Color(0xFFFF7043),
+      Color(0xFFFFAB40),
+      Color(0xFFFF8A65),
+    ],
+    seasonIcon: Icons.eco,
+  ),
+  // Winter
+  const SeasonalTheme(
+    name: "Winter",
+    backgroundGradient: [
+      Color(0xFFE3F2FD),
+      Color(0xFFE8F4F8),
+      Color(0xFFF0F4F8),
+    ],
+    cardGradient: [Color(0xFFE3F2FD), Color(0xFFE8F4F8)],
+    primaryColor: Color(0xFF2196F3),
+    secondaryColor: Color(0xFF42A5F5),
+    accentColor: Color(0xFF64B5F6),
+    treeLeafColor: Color(0xFF90CAF9),
+    treeTrunkColor: Color(0xFF616161),
+    petalColors: [
+      Color(0xFFE3F2FD),
+      Color(0xFFBBDEFB),
+      Color(0xFF90CAF9),
+      Color(0xFF64B5F6),
+    ],
+    seasonIcon: Icons.ac_unit,
+  ),
+];
+
+// Seasonal Controller
+class SeasonalController extends ChangeNotifier {
+  late AnimationController _seasonController;
+  late Animation<double> _seasonAnimation;
+  int _currentSeasonIndex = 0;
+  SeasonalTheme _currentTheme = seasons[0];
+  SeasonalTheme _nextTheme = seasons[1];
+
+  SeasonalController(TickerProvider vsync) {
+    _seasonController = AnimationController(
+      duration: const Duration(seconds: 4),
+      vsync: vsync,
+    );
+
+    _seasonAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _seasonController, curve: Curves.easeInOut),
+    );
+
+    _seasonController.addListener(() => notifyListeners());
+    _seasonController.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _currentSeasonIndex = (_currentSeasonIndex + 1) % seasons.length;
+        _currentTheme = seasons[_currentSeasonIndex];
+        _nextTheme = seasons[(_currentSeasonIndex + 1) % seasons.length];
+        _seasonController.reset();
+        Future.delayed(const Duration(seconds: 1), () {
+          if (!_seasonController.isAnimating) {
+            _seasonController.forward();
+          }
+        });
+      }
+    });
+
+    Future.delayed(const Duration(seconds: 2), () {
+      _seasonController.forward();
+    });
+  }
+
+  SeasonalTheme get currentTheme => _currentTheme;
+  SeasonalTheme get nextTheme => _nextTheme;
+  double get progress => _seasonAnimation.value;
+
+  Color lerpColor(Color current, Color next) {
+    return Color.lerp(current, next, progress) ?? current;
+  }
+
+  List<Color> lerpGradient(List<Color> current, List<Color> next) {
+    return List.generate(current.length, (index) {
+      return Color.lerp(current[index], next[index % next.length], progress) ??
+          current[index];
+    });
+  }
+
+  @override
+  void dispose() {
+    _seasonController.dispose();
+    super.dispose();
+  }
+}
 
 // Add this new widget for a general purpose animated button
 class AnimatedButtonWrapper extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
+  final SeasonalController seasonalController;
 
-  const AnimatedButtonWrapper({super.key, required this.child, this.onTap});
+  const AnimatedButtonWrapper({
+    super.key,
+    required this.child,
+    required this.seasonalController,
+    this.onTap,
+  });
 
   @override
   State<AnimatedButtonWrapper> createState() => _AnimatedButtonWrapperState();
 }
 
 class _AnimatedButtonWrapperState extends State<AnimatedButtonWrapper>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+    with TickerProviderStateMixin {
+  late AnimationController _scaleController;
+  late AnimationController _glowController;
   late Animation<double> _scaleAnimation;
+  late Animation<double> _glowAnimation;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
+    _scaleController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 100),
+      duration: const Duration(milliseconds: 150),
       lowerBound: 0.95,
       upperBound: 1.0,
     );
-    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.95).animate(_controller);
+
+    _glowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    )..repeat(reverse: true);
+
+    _scaleAnimation = Tween<double>(
+      begin: 1.0,
+      end: 0.95,
+    ).animate(CurvedAnimation(parent: _scaleController, curve: Curves.easeOut));
+
+    _glowAnimation = Tween<double>(begin: 0.3, end: 1.0).animate(
+      CurvedAnimation(parent: _glowController, curve: Curves.easeInOut),
+    );
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _scaleController.dispose();
+    _glowController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTapDown: (_) => _controller.forward(),
-      onTapUp: (_) => _controller.reverse(),
-      onTapCancel: () => _controller.reverse(),
+      onTapDown: (_) => _scaleController.forward(),
+      onTapUp: (_) => _scaleController.reverse(),
+      onTapCancel: () => _scaleController.reverse(),
       onTap: widget.onTap,
-      child: ScaleTransition(scale: _scaleAnimation, child: widget.child),
+      child: AnimatedBuilder(
+        animation: Listenable.merge([
+          _scaleAnimation,
+          _glowAnimation,
+          widget.seasonalController,
+        ]),
+        builder: (context, child) {
+          final glowColor = widget.seasonalController.lerpColor(
+            widget.seasonalController.currentTheme.primaryColor,
+            widget.seasonalController.nextTheme.primaryColor,
+          );
+
+          return Transform.scale(
+            scale: _scaleAnimation.value,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: glowColor.withValues(
+                      alpha: 0.3 * _glowAnimation.value,
+                    ),
+                    blurRadius: 20 * _glowAnimation.value,
+                    spreadRadius: 3 * _glowAnimation.value,
+                  ),
+                ],
+              ),
+              child: widget.child,
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -65,14 +297,17 @@ class CommunityDetailPage extends StatefulWidget {
 }
 
 class _CommunityDetailPageState extends State<CommunityDetailPage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final supabase = Supabase.instance.client;
   bool _isMember = false;
+  int _memberCount = 0;
   late final AnimationController _staggerAnimationController;
+  late SeasonalController _seasonalController;
 
   @override
   void initState() {
     super.initState();
+    _seasonalController = SeasonalController(this);
     _loadMembership();
     _loadMemberCount();
     _staggerAnimationController = AnimationController(
@@ -87,6 +322,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
   @override
   void dispose() {
     _staggerAnimationController.dispose();
+    _seasonalController.dispose(); // ADD THIS LINE
     super.dispose();
   }
 
@@ -112,8 +348,16 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
   }
 
   Future<void> _loadMemberCount() async {
-    try {} catch (e) {
+    try {
+      final res = await supabase
+          .from('memberships')
+          .select('user_id')
+          .eq('community_id', widget.community['id']);
+
+      setState(() => _memberCount = res.length);
+    } catch (e) {
       debugPrint('Error loading member count: $e');
+      setState(() => _memberCount = 0);
     }
   }
 
@@ -133,6 +377,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
       await _loadMembership();
       await _loadMemberCount();
       // DON'T navigate away - just refresh the current page
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Successfully joined the community!')),
       );
@@ -164,6 +409,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
       await _loadMembership();
       await _loadMemberCount();
       // DON'T navigate away - just refresh the current page
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Successfully left the community!')),
       );
@@ -205,11 +451,13 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
           debugPrint('Failed to remove media from storage: $e');
         }
       }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Post deleted successfully!')),
       );
     } catch (e) {
       debugPrint('Delete post failed: $e');
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to delete post: $e')));
@@ -230,7 +478,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
     final refreshed = await Navigator.push(
       context,
       PageRouteBuilder(
-        pageBuilder: (_, __, ___) => NewPostPage(
+        pageBuilder: (context, animation, secondaryAnimation) => NewPostPage(
           communityId: widget.community['id'],
           editPost: editPost,
         ),
@@ -281,7 +529,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
             fontSize: 22,
           ),
         ),
-        backgroundColor: const Color(0xFF2E7D32), // Dark green
+        backgroundColor: const Color.fromARGB(255, 5, 150, 105), // Dark green
         foregroundColor: Colors.white,
         elevation: 0,
         actions: [
@@ -293,6 +541,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
           Container(
             margin: const EdgeInsets.only(right: 12),
             child: AnimatedButtonWrapper(
+              seasonalController: _seasonalController, // ADD THIS
               onTap: _isMember ? _leaveCommunity : _joinCommunity,
               child: TextButton.icon(
                 onPressed: _isMember ? _leaveCommunity : _joinCommunity,
@@ -523,6 +772,7 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
                   children: [
                     Expanded(
                       child: AnimatedButtonWrapper(
+                        seasonalController: _seasonalController, // ADD THIS
                         onTap: () => _navigateToNewPost(),
                         child: ElevatedButton.icon(
                           onPressed: () => _navigateToNewPost(),
@@ -537,7 +787,12 @@ class _CommunityDetailPageState extends State<CommunityDetailPage>
                             ),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF4CAF50),
+                            backgroundColor: const Color.fromARGB(
+                              255,
+                              5,
+                              150,
+                              105,
+                            ),
                             elevation: 6,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(30),

@@ -21,9 +21,9 @@ class GuideItem {
 class EnhancedColors {
   static const Color primaryGreen = Color.fromARGB(
     255,
-    33,
+    5,
     150,
-    83,
+    105,
   ); // Modern Forest Green
   static const Color backgroundColor = Color.fromARGB(
     255,

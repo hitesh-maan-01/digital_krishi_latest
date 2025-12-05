@@ -15,9 +15,9 @@ Future<void> main() async {
   // Ensure Flutter binding is initialized
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
-    url: 'https://uezozemoslqcalxyamdz.supabase.co',
+    url: 'https://rbilszglquhqzbghdvrg.supabase.co',
     anonKey:
-        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVlem96ZW1vc2xxY2FseHlhbWR6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTc4MzYzMzMsImV4cCI6MjA3MzQxMjMzM30.L6ZL8mB_vbt0T886wHaMI3tKWRyF9vZWaEGnCAwm2kQ',
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJiaWxzemdscXVocXpiZ2hkdnJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM5NzUzMzMsImV4cCI6MjA3OTU1MTMzM30.irvi16r2bLYWYrre69MY4SqGQpUFlEVXCtLmsMN4Vv4',
     realtimeClientOptions: const RealtimeClientOptions(
       logLevel: RealtimeLogLevel.info,
     ),

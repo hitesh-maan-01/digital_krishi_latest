@@ -28,7 +28,8 @@ class NotificationsPage extends StatelessWidget {
           "Notifications",
           style: TextStyle(color: Colors.white),
         ),
-        backgroundColor: const Color(0xff058C42),
+        backgroundColor: const Color.fromARGB(255, 5, 150, 105),
+        iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           TextButton(
             onPressed: () async {

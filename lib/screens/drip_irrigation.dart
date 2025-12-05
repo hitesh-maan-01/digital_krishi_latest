@@ -21,9 +21,9 @@ class GuideItem {
 class EnhancedColors {
   static const Color primaryGreen = Color.fromARGB(
     255,
-    33,
+    5,
     150,
-    83,
+    105,
   ); // Modern Forest Green
   static const Color backgroundColor = Color.fromARGB(
     255,
@@ -79,7 +79,7 @@ class GuideCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
       ), // Rounded corners
-      color: EnhancedColors.accentLight,
+      color: const Color.fromARGB(255, 255, 255, 255),
       child: ExpansionTile(
         tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         title: Text(
@@ -176,7 +176,7 @@ class _DripIrrigationScreenState extends State<DripIrrigationScreen> {
   void initState() {
     super.initState();
     // Simulate a network delay with an elegant transition
-    Future.delayed(const Duration(seconds: 1), () {
+    Future.delayed(const Duration(seconds: 2), () {
       setState(() {
         _isLoading = false;
       });
@@ -195,7 +195,7 @@ class _DripIrrigationScreenState extends State<DripIrrigationScreen> {
           fontWeight: FontWeight.bold,
         ),
         iconTheme: const IconThemeData(color: Colors.white),
-        backgroundColor: EnhancedColors.primaryGreen,
+        backgroundColor: const Color.fromARGB(255, 5, 150, 105),
         elevation: 1, // Slight elevation on AppBar
       ),
       body: SingleChildScrollView(
@@ -220,7 +220,7 @@ class _DripIrrigationScreenState extends State<DripIrrigationScreen> {
       GuideItem(
         title: '💧 Key Benefits of Drip Irrigation',
         content: Text(
-          'Drip irrigation delivers water directly to the plant roots, minimizing evaporation and runoff. This results in water savings of up to **50%**, reduced weed growth (as the surrounding soil stays dry), and healthier plants due to consistent moisture supply.',
+          'Drip irrigation delivers water directly to the plant roots, minimizing evaporation and runoff. This results in water savings of up to 50%, reduced weed growth (as the surrounding soil stays dry), and healthier plants due to consistent moisture supply.',
           style: const TextStyle(
             fontSize: 15,
             color: EnhancedColors.neutralTextDark,
@@ -253,7 +253,7 @@ class _DripIrrigationScreenState extends State<DripIrrigationScreen> {
               'For larger farms, consider systems with automated timers and moisture sensors (IoT).',
             ),
             _buildBulletPoint(
-              '**Automated Timers: Ensures precise, repeatable watering cycles based on time of day.',
+              'Automated Timers: Ensures precise, repeatable watering cycles based on time of day.',
             ),
             _buildBulletPoint(
               'Moisture Sensors: These devices measure soil water content and automatically trigger irrigation only when needed, maximizing efficiency.',

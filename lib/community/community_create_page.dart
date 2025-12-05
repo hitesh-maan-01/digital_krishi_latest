@@ -1,5 +1,5 @@
 // Enhanced UI/UX with seasonal transitions and falling petals
-// ignore_for_file: deprecated_member_use, use_build_context_synchronously
+// ignore_for_file: deprecated_member_use
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -137,7 +137,7 @@ class SeasonalController extends ChangeNotifier {
 
   SeasonalController(TickerProvider vsync) {
     _seasonController = AnimationController(
-      duration: const Duration(seconds: 4), // Smooth 4-second transition
+      duration: const Duration(seconds: 10), // Smooth 4-second transition
       vsync: vsync,
     );
 
@@ -314,7 +314,7 @@ class TreePainter extends CustomPainter {
       ..color = leafColor
       ..style = PaintingStyle.fill;
     final branchPaint = Paint()
-      ..color = trunkColor.withOpacity(0.8)
+      ..color = trunkColor.withValues(alpha: 0.8)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
 
@@ -378,7 +378,7 @@ class TreePainter extends CustomPainter {
 
     // Add small fruits/flowers for agricultural theme
     final fruitPaint = Paint()
-      ..color = leafColor.withRed((leafColor.red * 1.5).toInt().clamp(0, 255));
+      ..color = leafColor.withRed((leafColor.r * 1.5).toInt().clamp(0, 255));
     for (int i = 0; i < 5; i++) {
       final angle = (i * math.pi * 2 / 5) + math.pi / 5;
       final offset = Offset(
@@ -423,7 +423,7 @@ class _FallingPetalsState extends State<FallingPetals>
     _petalTypes = [];
 
     // Create 15 petals
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 7; i++) {
       final duration = Duration(seconds: 6 + (i % 4) * 2);
       final controller = AnimationController(duration: duration, vsync: this)
         ..repeat();
@@ -532,7 +532,7 @@ class _FloatingElementsState extends State<FloatingElements>
     _controllers = [];
     _animations = [];
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 4; i++) {
       final controller = AnimationController(
         duration: Duration(seconds: 10 + i * 2),
         vsync: this,
@@ -686,7 +686,9 @@ class _AnimatedButtonWrapperState extends State<AnimatedButtonWrapper>
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
-                    color: glowColor.withOpacity(0.3 * _glowAnimation.value),
+                    color: glowColor.withValues(
+                      alpha: 0.3 * _glowAnimation.value,
+                    ),
                     blurRadius: 20 * _glowAnimation.value,
                     spreadRadius: 3 * _glowAnimation.value,
                   ),
@@ -775,6 +777,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
         }
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to pick image: $e')));
@@ -856,9 +859,11 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
       });
 
       if (context.mounted) {
+        if (!mounted) return;
         Navigator.pop(context, true);
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to create community: $e')));
@@ -903,7 +908,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                     border: Border.all(color: primaryColor, width: 2),
                     boxShadow: [
                       BoxShadow(
-                        color: primaryColor.withOpacity(0.2),
+                        color: primaryColor.withValues(alpha: 0.2),
                         blurRadius: 20,
                         spreadRadius: 1,
                         offset: const Offset(0, 4),
@@ -928,11 +933,15 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                   Container(
                                     padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.9),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.9,
+                                      ),
                                       shape: BoxShape.circle,
                                       boxShadow: [
                                         BoxShadow(
-                                          color: primaryColor.withOpacity(0.3),
+                                          color: primaryColor.withValues(
+                                            alpha: 0.3,
+                                          ),
                                           blurRadius: 15,
                                           spreadRadius: 2,
                                         ),
@@ -951,7 +960,9 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                       vertical: 8,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.9),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.9,
+                                      ),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text(
@@ -992,7 +1003,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                               left: 16,
                               child: Icon(
                                 _seasonalController.currentTheme.seasonIcon,
-                                color: primaryColor.withOpacity(0.4),
+                                color: primaryColor.withValues(alpha: 0.4),
                                 size: 32,
                               ),
                             ),
@@ -1019,7 +1030,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: primaryColor.withOpacity(0.3),
+                            color: primaryColor.withValues(alpha: 0.3),
                             blurRadius: 8,
                             offset: const Offset(0, 4),
                           ),
@@ -1136,7 +1147,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
             borderRadius: BorderRadius.circular(20),
             boxShadow: [
               BoxShadow(
-                color: Colors.white.withOpacity(0.8),
+                color: Colors.white.withValues(alpha: 0.8),
                 blurRadius: 15,
                 offset: const Offset(0, 5),
               ),
@@ -1248,7 +1259,7 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: primaryColor.withOpacity(0.3),
+                                color: primaryColor.withValues(alpha: 0.3),
                                 blurRadius: 15,
                                 offset: const Offset(0, 5),
                               ),
@@ -1283,7 +1294,9 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                         fontFamily: 'Nunito',
                                         fontWeight: FontWeight.w300,
                                         fontSize: 14,
-                                        color: Colors.white.withOpacity(0.8),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.8,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -1348,7 +1361,9 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                       borderRadius: BorderRadius.circular(30),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: primaryColor.withOpacity(0.4),
+                                          color: primaryColor.withValues(
+                                            alpha: 0.4,
+                                          ),
                                           blurRadius: 20,
                                           offset: const Offset(0, 10),
                                         ),
@@ -1389,11 +1404,11 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                           const SizedBox(width: 12),
                                           Text(
                                             loading
-                                                ? 'Planting Your Community...'
+                                                ? 'Planting...'
                                                 : 'Create Community',
                                             style: const TextStyle(
                                               color: Colors.white,
-                                              fontSize: 18,
+                                              fontSize: 16,
                                               fontWeight: FontWeight.bold,
                                               fontFamily: 'Nunito',
                                             ),
@@ -1407,26 +1422,6 @@ class _CommunityCreatePageState extends State<CommunityCreatePage>
                                 const SizedBox(height: 40),
 
                                 // Bottom decorative elements with seasonal trees
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceEvenly,
-                                  children: [
-                                    AnimatedTree(
-                                      size: 60,
-                                      seasonalController: _seasonalController,
-                                    ),
-                                    AnimatedTree(
-                                      size: 80,
-                                      seasonalController: _seasonalController,
-                                    ),
-                                    AnimatedTree(
-                                      size: 60,
-                                      seasonalController: _seasonalController,
-                                    ),
-                                  ],
-                                ),
-
-                                const SizedBox(height: 20),
                               ],
                             ),
                           ),

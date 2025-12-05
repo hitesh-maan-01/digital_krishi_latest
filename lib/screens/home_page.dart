@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:flutter/services.dart';
+import 'package:carousel_slider/carousel_slider.dart';
 
 import '../weather/weather_page.dart';
 import '../weather/weather_service.dart';
@@ -131,7 +132,7 @@ class _HomePageState extends State<HomePage>
   /// WEATHER HEADER
   Widget _buildWeatherSection() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 40, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 25, 16, 20),
       decoration: const BoxDecoration(
         color: Color.fromARGB(255, 5, 150, 105),
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(25)),
@@ -270,37 +271,163 @@ class _HomePageState extends State<HomePage>
 
   /// TODAY'S FOCUS
   Widget _buildTodayFocusSection() {
-    List<String> focusMessages = [
-      "🌾 High risk of pest infestation in maize crops today!",
-      "💧 Rainfall expected, schedule irrigation carefully.",
-      "📈 Market prices updated, check your crop rates now!",
-    ];
-
-    return Container(
-      margin: const EdgeInsets.all(16),
-      height: 100,
-      child: PageView.builder(
-        controller: _pageController,
-        itemCount: focusMessages.length,
-        onPageChanged: (index) => setState(() => _currentFocusIndex = index),
-        itemBuilder: (context, index) {
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 500),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.orange.shade100,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Center(
-              child: Text(
-                focusMessages[index],
-                style: GoogleFonts.poppins(fontSize: 16, color: Colors.black87),
-                textAlign: TextAlign.center,
-              ),
+    final List<Map<String, dynamic>> focusItems = [
+      {
+        "id": "focus1",
+        "image": "assets/focus/f1.jpeg",
+        "onTap": () {
+          Navigator.push(
+            context,
+            PageRouteBuilder(
+              transitionDuration: const Duration(milliseconds: 600),
+              reverseTransitionDuration: const Duration(milliseconds: 400),
+              pageBuilder: (_, animation, _) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: Hero(tag: "focus1", child: MarketPricePage()),
+                );
+              },
             ),
           );
         },
-      ),
+      },
+      {
+        "id": "focus2",
+        "image": "assets/focus/f2.jpg",
+        "onTap": () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => Hero(
+                tag: "focus2",
+                child: WeatherPage(
+                  latitude: _latitude!,
+                  longitude: _longitude!,
+                ),
+              ),
+            ),
+          );
+
+          /* 🌐 Replace with website:
+        launchUrl(Uri.parse("https://weather.com"));
+        */
+        },
+      },
+      {
+        "id": "focus3",
+        "image": "assets/focus/f3.jpeg",
+        "onTap": () {
+          Navigator.push(
+            context,
+            PageRouteBuilder(
+              transitionDuration: const Duration(milliseconds: 600),
+              pageBuilder: (_, animation, _) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: Hero(tag: "focus3", child: SchemesPage()),
+                );
+              },
+            ),
+          );
+        },
+      },
+    ];
+
+    return Column(
+      children: [
+        // ------------------- CAROUSEL -------------------
+        CarouselSlider.builder(
+          itemCount: focusItems.length,
+          options: CarouselOptions(
+            height: 150,
+            viewportFraction: 0.87,
+            enlargeCenterPage: true,
+            enlargeFactor: 0.18,
+            enlargeStrategy: CenterPageEnlargeStrategy.height,
+            autoPlay: true,
+            autoPlayInterval: const Duration(seconds: 3),
+            autoPlayAnimationDuration: const Duration(milliseconds: 900),
+            autoPlayCurve: Curves.easeInOutCubic,
+            pauseAutoPlayOnTouch: true,
+            enableInfiniteScroll: true,
+            onPageChanged: (index, _) {
+              setState(() => _currentFocusIndex = index);
+            },
+          ),
+          itemBuilder: (context, index, _) {
+            final item = focusItems[index];
+
+            return GestureDetector(
+              onTap: item["onTap"],
+              child: Hero(
+                tag: item["id"],
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        blurRadius: 10,
+                        spreadRadius: 2,
+                        offset: const Offset(0, 4),
+                        color: Colors.black.withOpacity(0.25),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // ---------------- PARALLAX IMAGE ----------------
+                        TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 1.05, end: 1.0),
+                          duration: const Duration(milliseconds: 600),
+                          curve: Curves.easeOut,
+                          builder: (_, value, child) {
+                            return Transform.scale(scale: value, child: child);
+                          },
+                          child: Image.asset(item["image"], fit: BoxFit.cover),
+                        ),
+
+                        // ---------- PARALLAX SLIDE SHADOW LAYER ----------
+                        Positioned.fill(
+                          child: AnimatedOpacity(
+                            opacity: _currentFocusIndex == index ? 0.0 : 0.3,
+                            duration: const Duration(milliseconds: 500),
+                            child: Container(color: Colors.black26),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+
+        const SizedBox(height: 10),
+
+        // ------------------- CUSTOM DOT INDICATORS -------------------
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(focusItems.length, (index) {
+            final bool isActive = _currentFocusIndex == index;
+
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              width: isActive ? 18 : 10,
+              height: isActive ? 10 : 10,
+              decoration: BoxDecoration(
+                color: isActive ? Colors.green : Colors.grey.shade400,
+                borderRadius: BorderRadius.circular(isActive ? 20 : 4),
+              ),
+            );
+          }),
+        ),
+      ],
     );
   }
 

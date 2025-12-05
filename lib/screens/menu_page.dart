@@ -1,8 +1,14 @@
+// ignore_for_file: use_build_context_synchronously
+
 import 'package:digital_krishi/Authentication/onboarding_page.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'; // <-- ADD THIS IMPORT
 import '../community/community_list_page.dart';
 import 'profile_page.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../screens/help_page.dart';
+import '../screens/about_page.dart';
+import '../screens/settings_page.dart';
 
 class MenuPage extends StatelessWidget {
   const MenuPage({super.key});
@@ -63,7 +69,7 @@ class MenuPage extends StatelessWidget {
                   ),
                   SizedBox(height: 8),
                   Text(
-                    'Welcome, Farmer',
+                    'Welcome',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 20,
@@ -96,19 +102,33 @@ class MenuPage extends StatelessWidget {
               context,
               Icons.school_rounded,
               'Tutorials for Digital Krishi',
-              () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Tapped on Tutorials')),
-                );
+              () async {
+                const youtubeUrl =
+                    "https://youtu.be/8ulpy_GFLDk?si=NzZeOtU5ELrBhXpn"; // <-- your link
+
+                if (await canLaunchUrl(Uri.parse(youtubeUrl))) {
+                  await launchUrl(
+                    Uri.parse(youtubeUrl),
+                    mode: LaunchMode.externalApplication,
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Could not launch YouTube')),
+                  );
+                }
+
                 Navigator.pop(context);
               },
             ),
+
             _buildMenuItem(context, Icons.help_rounded, 'Help', () {
-              ScaffoldMessenger.of(
+              Navigator.pop(context); // close drawer
+              Navigator.push(
                 context,
-              ).showSnackBar(const SnackBar(content: Text('Tapped on Help')));
-              Navigator.pop(context);
+                MaterialPageRoute(builder: (_) => const HelpPage()),
+              );
             }),
+
             const Divider(),
             _buildMenuItem(context, Icons.language_rounded, 'Language', () {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -117,17 +137,21 @@ class MenuPage extends StatelessWidget {
               Navigator.pop(context);
             }),
             _buildMenuItem(context, Icons.info_rounded, 'About', () {
-              ScaffoldMessenger.of(
+              Navigator.pop(context); // close drawer
+              Navigator.push(
                 context,
-              ).showSnackBar(const SnackBar(content: Text('Tapped on About')));
-              Navigator.pop(context);
-            }),
-            _buildMenuItem(context, Icons.settings_rounded, 'Settings', () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Tapped on Settings')),
+                MaterialPageRoute(builder: (_) => const AboutPage()),
               );
-              Navigator.pop(context);
             }),
+
+            _buildMenuItem(context, Icons.settings_rounded, 'Settings', () {
+              Navigator.pop(context); // close drawer
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SettingsPage()),
+              );
+            }),
+
             // *** UPDATED SIGN OUT LOGIC ***
             _buildMenuItem(context, Icons.exit_to_app, 'Sign out', () {
               Navigator.pop(context); // Close the drawer immediately

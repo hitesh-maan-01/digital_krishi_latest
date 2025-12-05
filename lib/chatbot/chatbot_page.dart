@@ -1,18 +1,15 @@
-// lib/pages/chatbot_page.dart
-// ignore_for_file: unused_element, use_build_context_synchronously, deprecated_member_use
+// ignore_for_file: depend_on_referenced_packages, use_build_context_synchronously, deprecated_member_use, unused_local_variable, unused_element
 
 import 'dart:async';
 import 'dart:io';
+import 'package:digital_krishi/notification/notification_service.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../chatbot/agri_service.dart';
 import '../chatbot/speech_service.dart';
-import '../notification/notification_service.dart'; // optional: previously provided
-import '../notification/notifications_page.dart'; // <-- make sure this file exists (NotificationsPage)
 
 class ChatBotPage extends StatefulWidget {
   const ChatBotPage({super.key});
@@ -28,26 +25,16 @@ class _ChatBotPageState extends State<ChatBotPage>
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final ImagePicker _picker = ImagePicker();
+  final SupabaseClient _supabase = Supabase.instance.client;
 
-  // UI state
+  List<Map<String, dynamic>> messages = [];
   bool loading = false;
   bool listening = false;
-  File? pendingImage; // image preview stored until user presses send
+  String? currentSessionId;
+  bool isLoadingHistory = true;
 
-  // typing animation controllers (bot)
-  late final AnimationController _slideController;
-  late final Animation<Offset> _slideAnimation;
-  late final AnimationController _dotsController;
+  File? pendingImage;
 
-  // officer typing controllers
-  bool _officerTyping = false;
-  late final AnimationController _officerSlideController;
-  late final Animation<Offset> _officerSlideAnimation;
-
-  // track delivered officer notifications to avoid duplicates
-  final Set<String> _deliveredOfficerDocIds = {};
-
-  // translation options
   final List<String> translationOptions = [
     "English",
     "Hindi",
@@ -56,15 +43,23 @@ class _ChatBotPageState extends State<ChatBotPage>
     "Eng-Malayalam",
   ];
 
-  // helper to get supabase user id safely
-  String? get _supabaseUserId => Supabase.instance.client.auth.currentUser?.id;
+  // Animation controllers & animations
+  late final AnimationController _slideController;
+  late final Animation<Offset> _slideAnimation;
+  late final AnimationController _dotsController;
+  late final Animation<double> _fadeAnimation;
+
+  // ---------- NEW: keep track of processed Firestore doc IDs to avoid duplicates
+  final Set<String> _processedOfficerDocIds = {};
+
+  // Firestore subscription so we can cancel if needed (optional)
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _queriesSub;
 
   @override
   void initState() {
     super.initState();
-    _speechService.initSTT();
 
-    // bot typing controllers
+    // initialize animations FIRST (so UI/typing indicator can use them immediately)
     _slideController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
@@ -73,131 +68,286 @@ class _ChatBotPageState extends State<ChatBotPage>
       begin: const Offset(-0.4, 0),
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _slideController, curve: Curves.easeOut));
+
+    _fadeAnimation = CurvedAnimation(
+      parent: _slideController,
+      curve: Curves.easeInOut,
+    );
+
     _dotsController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
-    )..repeat();
-
-    // officer typing controllers
-    _officerSlideController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 350),
     );
-    _officerSlideAnimation =
-        Tween<Offset>(begin: const Offset(-0.5, 0), end: Offset.zero).animate(
-          CurvedAnimation(
-            parent: _officerSlideController,
-            curve: Curves.easeOut,
-          ),
-        );
+    _dotsController.repeat();
 
-    // Listen to Firestore chat for generating notifications on officer replies
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startOfficerListener();
-      _startOfficerTypingListener();
+    _speechService.initSTT();
+
+    // Initialize chat session first, then start listening to Firestore
+    // so we have a valid supabase user id and session id available.
+    _initializeChatSession().whenComplete(() {
+      _listenToOfficerReplies();
     });
   }
 
   @override
   void dispose() {
-    _dotsController.dispose();
     _slideController.dispose();
-    _officerSlideController.dispose();
+    _dotsController.dispose();
     _controller.dispose();
     _scroll.dispose();
+    _queriesSub?.cancel();
     super.dispose();
   }
 
-  // ---------- Firestore paths ----------
-  CollectionReference<Map<String, dynamic>> _userChatCollection() {
-    final uid = _supabaseUserId;
-    final id = uid ?? "guest_user";
-    return FirebaseFirestore.instance
-        .collection("users")
-        .doc(id)
-        .collection("chat");
-  }
+  // ============================================================================
+  // SUPABASE CHAT SESSION & MESSAGES
+  // ============================================================================
 
-  CollectionReference<Map<String, dynamic>> _notificationsCollection() {
-    final uid = _supabaseUserId ?? "guest_user";
-    return FirebaseFirestore.instance
-        .collection("users")
-        .doc(uid)
-        .collection("notifications");
-  }
+  Future<void> _initializeChatSession() async {
+    try {
+      final user = _supabase.auth.currentUser;
+      if (user == null || user.emailConfirmedAt == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                user == null
+                    ? 'Please login to use chatbot'
+                    : 'Please verify your email to use chatbot',
+              ),
+              duration: const Duration(seconds: 3),
+            ),
+          );
 
-  // ---------- Listeners ----------
-
-  Future<void> _startOfficerListener() async {
-    final uid = _supabaseUserId;
-    if (uid == null) return; // user not logged in yet
-
-    final col = FirebaseFirestore.instance
-        .collection("users")
-        .doc(uid)
-        .collection("chat");
-    col.snapshots().listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final doc = change.doc;
-          final data = doc.data();
-          if (data == null) continue;
-          final from = (data['from'] ?? '').toString();
-          // if officer message and not delivered yet, trigger notification
-          if (from == 'officer' && !_deliveredOfficerDocIds.contains(doc.id)) {
-            _deliveredOfficerDocIds.add(doc.id);
-            final msg = (data['msg'] ?? '').toString();
-            // Save a notification document
-            try {
-              await _notificationsCollection().add({
-                "message": msg,
-                "timestamp": FieldValue.serverTimestamp(),
-                "read": false,
-              });
-            } catch (_) {}
-            // Show local notification (if service available)
-            try {
-              await NotificationService.showNotification(
-                title: "Officer replied",
-                body: msg,
-              );
-            } catch (_) {}
+          // Sign out unverified user and redirect
+          if (user != null && user.emailConfirmedAt == null) {
+            await _supabase.auth.signOut();
+            Navigator.of(context).pushReplacementNamed('/login');
           }
         }
+        setState(() => isLoadingHistory = false);
+        return;
       }
-    });
+
+      final userId = user.id;
+
+      // Get or create active session
+      final existingSessions = await _supabase
+          .from('chat_sessions')
+          .select()
+          .eq('user_id', userId)
+          .eq('is_active', true)
+          .order('last_activity', ascending: false)
+          .limit(1);
+
+      if (existingSessions.isNotEmpty) {
+        currentSessionId = existingSessions[0]['id'];
+        await _loadChatHistory();
+      } else {
+        // Create new session
+        final newSession = await _supabase
+            .from('chat_sessions')
+            .insert({
+              'user_id': userId,
+              'session_name':
+                  'Chat Session ${DateTime.now().toString().substring(0, 16)}',
+              'is_active': true,
+              'total_messages': 0,
+            })
+            .select()
+            .single();
+
+        currentSessionId = newSession['id'];
+      }
+
+      setState(() => isLoadingHistory = false);
+    } catch (e) {
+      debugPrint('Error initializing chat session: $e');
+      setState(() => isLoadingHistory = false);
+    }
   }
 
-  // Listen to officer typing flag at: users/{uid}/chat_status/status (doc field officerTyping)
-  void _startOfficerTypingListener() {
-    final uid = _supabaseUserId;
-    if (uid == null) return;
+  Future<void> _loadChatHistory() async {
+    try {
+      if (currentSessionId == null) return;
 
-    FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .collection('chat_status')
-        .doc('status')
-        .snapshots()
-        .listen((docSnap) {
-          if (!docSnap.exists) return;
-          final data = docSnap.data();
-          final officerTyping = (data?['officerTyping'] ?? false) as bool;
-          if (officerTyping && !_officerTyping) {
-            setState(() {
-              _officerTyping = true;
-              _officerSlideController.forward();
-            });
-          } else if (!officerTyping && _officerTyping) {
-            setState(() {
-              _officerTyping = false;
-              _officerSlideController.reverse();
-            });
+      final chatMessages = await _supabase
+          .from('chat_messages')
+          .select()
+          .eq('session_id', currentSessionId!)
+          .order('created_at', ascending: true);
+
+      setState(() {
+        messages = chatMessages.map((msg) {
+          return {
+            'from': msg['role'] == 'user'
+                ? 'user'
+                : (msg['role'] == 'officer' ? 'officer' : 'bot'),
+            'msg': msg['content'],
+            'image': null,
+            'escalated': false,
+          };
+        }).toList();
+      });
+
+      _scrollDown();
+    } catch (e) {
+      debugPrint('Error loading chat history: $e');
+    }
+  }
+
+  Future<void> _saveChatMessage(String role, String content) async {
+    try {
+      if (currentSessionId == null) {
+        // Try to initialize session before saving
+        await _initializeChatSession();
+        if (currentSessionId == null) {
+          // still null: cannot save to supabase
+          debugPrint('Cannot save chat message — no active session.');
+          return;
+        }
+      }
+
+      final user = _supabase.auth.currentUser;
+      if (user == null || user.emailConfirmedAt == null) return;
+      final userId = user.id;
+
+      await _supabase.from('chat_messages').insert({
+        'session_id': currentSessionId,
+        'user_id': userId,
+        'role': role, // e.g., 'user', 'assistant', 'officer'
+        'content': content,
+        'language': 'Malayalam',
+        'voice_input': listening,
+      });
+
+      // Update session activity and message count
+      await _supabase
+          .from('chat_sessions')
+          .update({
+            'last_activity': DateTime.now().toIso8601String(),
+            'total_messages': messages.length,
+          })
+          .eq('id', currentSessionId!);
+    } catch (e) {
+      debugPrint('Error saving chat message: $e');
+    }
+  }
+
+  // ============================================================================
+  // FIREBASE ESCALATION SYSTEM (UPDATED)
+  // ============================================================================
+
+  void _listenToOfficerReplies() {
+    // Use Supabase user id if available, else fallback to legacy constant
+    final supaUserId = _supabase.auth.currentUser?.id ?? "FARMER_USER_ID";
+
+    try {
+      // FIXED: Listen to 'escalations' collection instead of 'queries'
+      final query = FirebaseFirestore.instance
+          .collection("escalations")
+          .where("userId", isEqualTo: supaUserId)
+          .where(
+            "status",
+            isEqualTo: "resolved",
+          ); // Only get resolved escalations
+
+      // Cancel previous subscription if any
+      _queriesSub?.cancel();
+      _queriesSub = query.snapshots().listen(
+        (querySnapshot) async {
+          for (var doc in querySnapshot.docs) {
+            // De-duplicate by Firestore document id
+            if (_processedOfficerDocIds.contains(doc.id)) continue;
+
+            final data = doc.data();
+            // FIXED: Use 'officer_response' field instead of 'response'
+            final String? officerReply = (data["officer_response"] as String?)
+                ?.trim();
+            final String? status = data["status"] as String?;
+
+            // If no reply text, skip but mark processed so we don't loop forever
+            if (officerReply == null || officerReply.isEmpty) {
+              _processedOfficerDocIds.add(doc.id);
+              continue;
+            }
+
+            // Mark as processed (prevents duplicates on subsequent snapshots)
+            _processedOfficerDocIds.add(doc.id);
+
+            // Add to UI
+            if (mounted) {
+              setState(() {
+                messages.add({
+                  "from": "officer",
+                  "msg": officerReply,
+                  "image": null,
+                  "escalated": false,
+                });
+              });
+            }
+
+            // Save notification to Firestore (existing function)
+            await _saveNotification(officerReply);
+
+            // Show platform notification (local notification)
+            try {
+              NotificationService.showNotification(
+                title: "Officer replied",
+                body: officerReply,
+              );
+            } catch (e) {
+              debugPrint('Error showing local notification: $e');
+            }
+
+            // Save officer reply to Supabase chat storage
+            try {
+              // ensure session exists before saving
+              if (currentSessionId == null) {
+                await _initializeChatSession();
+              }
+              await _saveChatMessage('officer', officerReply);
+            } catch (e) {
+              debugPrint('Error saving officer reply to Supabase: $e');
+            }
+
+            _scrollDown();
           }
-        });
+        },
+        onError: (err) {
+          debugPrint('Error listening to officer replies: $err');
+        },
+      );
+    } catch (e) {
+      debugPrint('listenToOfficerReplies error: $e');
+    }
   }
 
-  // ---------- Helpers ----------
+  // CHANGE 1: Update _saveNotification to save under user's subcollection
+  Future<void> _saveNotification(String message) async {
+    try {
+      final userId = _supabase.auth.currentUser?.id;
+      if (userId == null) return;
+
+      // Save to user's subcollection instead of root collection
+      await FirebaseFirestore.instance
+          .collection("users")
+          .doc(userId)
+          .collection("notifications")
+          .add({
+            "message": message,
+            "timestamp": Timestamp.now(),
+            "read": false,
+          });
+    } catch (e) {
+      debugPrint('Error saving notification to Firestore: $e');
+    }
+  }
+
+  // ============================================================================
+  // CORE CHAT FUNCTIONS
+  // ============================================================================
+
   void _scrollDown() {
     Future.delayed(const Duration(milliseconds: 200), () {
       if (_scroll.hasClients) {
@@ -210,104 +360,90 @@ class _ChatBotPageState extends State<ChatBotPage>
     });
   }
 
-  // get last 3 messages from Firestore (most recent)
-  Future<List<Map<String, dynamic>>>
-  _getLastThreeMessagesFromFirestore() async {
-    final col = _userChatCollection();
-    final snap = await col
-        .orderBy('timestamp', descending: true)
-        .limit(3)
-        .get();
-    final docs = snap.docs;
-    return docs.map((d) {
-      final data = d.data();
-      return {"from": data['from'] ?? '', "msg": data['msg'] ?? ''};
-    }).toList();
+  List<Map<String, dynamic>> _lastThreeContext() {
+    final ctx = <Map<String, dynamic>>[];
+    for (int i = messages.length - 1; i >= 0 && ctx.length < 3; i--) {
+      final m = messages[i];
+      if (m["from"] == "user" || m["from"] == "bot") ctx.add(m);
+    }
+    return ctx;
   }
 
-  // send user message (text + optional pendingImage)
   Future<void> _send() async {
-    final userId = _supabaseUserId;
-    if (userId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please login to send messages.")),
-      );
-      return;
-    }
-
     final query = _controller.text.trim();
     if (query.isEmpty && pendingImage == null) return;
 
-    // Save user message to Firestore
-    final docData = {
-      "from": "user",
-      "msg": query,
-      "image": null,
-      "escalated": false,
-      "timestamp": FieldValue.serverTimestamp(),
-    };
-
-    try {
-      await _userChatCollection().add(docData);
-    } catch (e) {
-      // saving failed, continue
-    }
-
-    final imageToSend = pendingImage;
+    // Add user message to UI
     setState(() {
-      _controller.clear();
-      pendingImage = null;
+      messages.add({
+        "from": "user",
+        "msg": query,
+        "image": pendingImage,
+        "escalated": false,
+      });
       loading = true;
     });
 
-    // show bot typing indicator locally
+    // Save user message to Supabase
+    if (query.isNotEmpty) {
+      await _saveChatMessage('user', query);
+    }
+
+    final last3 = _lastThreeContext();
+    _controller.clear();
+    final imageToSend = pendingImage;
+    setState(() => pendingImage = null);
+
+    _scrollDown();
+
+    // Show typing indicator (add system typing message)
+    setState(() {
+      messages.add({"from": "sys", "type": "typing"});
+    });
+
+    // start typing animation
     _slideController.forward();
 
-    // prepare context (last 3 messages)
-    final last3 = await _getLastThreeMessagesFromFirestore();
-
-    // call API
-    String answer;
+    // Call API
+    String ans;
     try {
-      answer = await _service.sendMessage(
+      ans = await _service.sendMessage(
         query,
         imageFile: imageToSend,
         lastMessages: last3,
       );
     } catch (e) {
-      answer = "⚠️ ERROR: $e";
+      ans = "⚠ ERROR: $e";
     }
 
-    // save bot response
-    final botData = {
-      "from": "bot",
-      "msg": answer,
-      "image": null,
-      "escalated": false,
-      "timestamp": FieldValue.serverTimestamp(),
-    };
-
-    try {
-      await _userChatCollection().add(botData);
-    } catch (_) {}
-
-    // hide typing indicator
+    // Remove typing indicator and add bot message
     _slideController.reverse();
     setState(() {
+      messages.removeWhere((m) => m["from"] == "sys" && m["type"] == "typing");
+      messages.add({
+        "from": "bot",
+        "msg": ans,
+        "image": null,
+        "escalated": false,
+      });
       loading = false;
     });
+
+    // Save bot message to Supabase
+    await _saveChatMessage('assistant', ans);
 
     _scrollDown();
   }
 
-  // pick image (store as pending preview, do not send automatically)
   Future<void> _pickGallery() async {
     final x = await _picker.pickImage(
       source: ImageSource.gallery,
       imageQuality: 75,
     );
-    if (x != null) setState(() => pendingImage = File(x.path));
-    _scrollDown();
+    if (x != null) {
+      setState(() => pendingImage = File(x.path));
+      _scrollDown();
+    }
   }
 
   Future<void> _pickCamera() async {
@@ -315,51 +451,55 @@ class _ChatBotPageState extends State<ChatBotPage>
       source: ImageSource.camera,
       imageQuality: 75,
     );
-    if (x != null) setState(() => pendingImage = File(x.path));
-    _scrollDown();
+    if (x != null) {
+      setState(() => pendingImage = File(x.path));
+      _scrollDown();
+    }
   }
 
-  // optionally upload image to Firebase Storage and return URL (placeholder)
-  Future<String?> _uploadImageToStorage(File image) async {
-    return null;
+  void _toggleListening() async {
+    if (!listening) {
+      final initialized = await _speechService.initSTT();
+      if (!initialized) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text("Speech not available")));
+        return;
+      }
+      setState(() => listening = true);
+      _speechService.listen((text) {
+        setState(() {
+          _controller.text = text;
+          _controller.selection = TextSelection.fromPosition(
+            TextPosition(offset: _controller.text.length),
+          );
+        });
+      });
+    } else {
+      _speechService.stopListening();
+      setState(() => listening = false);
+    }
   }
 
-  // read aloud using TTS
   void _readAloud(String text) {
     _speechService.speak(text, langCode: "en-IN");
   }
 
-  // Thumbs up local feedback
-  void _thumbsUp(
-    int msgIndex,
-    DocumentSnapshot<Map<String, dynamic>>? docSnapshot,
-  ) {
+  void _thumbsUp(int msgIndex) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Thanks for your feedback 👍")),
+      const SnackBar(content: Text("Thanks for your feedback 💚")),
     );
-    if (docSnapshot != null) {
-      try {
-        docSnapshot.reference.update({"user_feedback": "up"});
-      } catch (_) {}
-    }
   }
 
-  // Thumbs down -> escalation dialog and save escalation
-  void _thumbsDown(
-    int msgIndex,
-    DocumentSnapshot<Map<String, dynamic>>? docSnapshot,
-    List<DocumentSnapshot<Map<String, dynamic>>> docs,
-  ) {
+  // FIREBASE ESCALATION (UNCHANGED)
+  void _thumbsDown(int msgIndex) {
     showDialog(
       context: context,
       builder: (ctx) {
         final TextEditingController reasonCtrl = TextEditingController();
         return AlertDialog(
-          backgroundColor: Color.fromARGB(255, 255, 255, 255),
-          title: const Text(
-            "Escalation / Feedback",
-            selectionColor: Color.fromARGB(255, 41, 189, 87),
-          ),
+          title: const Text("Escalation / Feedback"),
+          titleTextStyle: TextStyle(color: Color.fromARGB(255, 5, 150, 105)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -375,44 +515,43 @@ class _ChatBotPageState extends State<ChatBotPage>
               onPressed: () => Navigator.pop(ctx),
               child: const Text(
                 "Cancel",
-                selectionColor: Color.fromARGB(255, 41, 189, 87),
+                style: TextStyle(color: Color.fromARGB(255, 5, 150, 105)),
               ),
             ),
             ElevatedButton(
               onPressed: () async {
                 Navigator.pop(ctx);
-                String botReply = "";
-                String userMessage = "";
-                if (docSnapshot != null) {
-                  botReply = docSnapshot.data()?['msg'] ?? "";
-                  final idx = docs.indexWhere((d) => d.id == docSnapshot.id);
-                  if (idx > 0) {
-                    final prev = docs[idx - 1];
-                    if ((prev.data()?['from'] ?? '') == 'user') {
-                      userMessage = prev.data()?['msg'] ?? "";
-                    }
-                  }
-                }
+
+                final botReply = messages[msgIndex]["msg"];
+                final userMessage =
+                    (msgIndex > 0 && messages[msgIndex - 1]["from"] == "user")
+                    ? messages[msgIndex - 1]["msg"]
+                    : "Unknown";
 
                 await FirebaseFirestore.instance.collection("escalations").add({
-                  "userId": _supabaseUserId ?? "guest_user",
+                  "userId":
+                      _supabase.auth.currentUser?.id ??
+                      "FARMER_USER_ID", // ADD THIS
                   "user_message": userMessage,
                   "bot_reply": botReply,
                   "reason": reasonCtrl.text.trim(),
-                  "timestamp": FieldValue.serverTimestamp(),
+                  "timestamp": Timestamp.now(),
                   "status": "pending",
+                  "userSatisfied": false,
                 });
+
+                setState(() => messages[msgIndex]["escalated"] = true);
 
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text("Escalation submitted.")),
                   snackBarAnimationStyle: AnimationStyle(
-                    curve: ElasticOutCurve(0.4),
+                    curve: FlippedCurve(Curves.bounceIn),
                   ),
                 );
               },
               child: const Text(
                 "Escalate",
-                selectionColor: Color.fromARGB(255, 41, 189, 87),
+                style: TextStyle(color: Color.fromARGB(255, 33, 139, 75)),
               ),
             ),
           ],
@@ -421,14 +560,8 @@ class _ChatBotPageState extends State<ChatBotPage>
     );
   }
 
-  // Translate and replace same bot message in Firestore
-  Future<void> _translateInPlace(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-    int index,
-  ) async {
-    final data = doc.data();
-    if (data == null) return;
-    final original = data['msg']?.toString() ?? "";
+  Future<void> _translateInPlace(int index) async {
+    final original = messages[index]["msg"] as String? ?? "";
     if (original.isEmpty) return;
 
     showModalBottomSheet(
@@ -441,22 +574,26 @@ class _ChatBotPageState extends State<ChatBotPage>
               title: Text("Translate to $lang"),
               onTap: () async {
                 Navigator.pop(ctx);
-                try {
-                  await doc.reference.update({
-                    "msg": "⏳ Translating to $lang...",
-                  });
-                } catch (_) {}
+
+                final old = messages[index]["msg"];
+                setState(
+                  () => messages[index]["msg"] = "⏳ Translating to $lang...",
+                );
+
                 String translated;
                 try {
                   translated = await _service.translateText(original, lang);
                 } catch (_) {
                   translated = await _service.sendMessage(
-                    "Translate this to $lang: $original",
+                    "Translate this to $lang. Only translation:\n$original",
                   );
                 }
-                try {
-                  await doc.reference.update({"msg": translated});
-                } catch (_) {}
+
+                setState(() {
+                  messages[index]["msg"] = translated;
+                });
+
+                _scrollDown();
               },
             );
           }).toList(),
@@ -465,26 +602,16 @@ class _ChatBotPageState extends State<ChatBotPage>
     );
   }
 
-  // build icons row for a message
-  Widget _iconsRowForMessage(
-    DocumentSnapshot<Map<String, dynamic>>? docSnapshot,
-    List<DocumentSnapshot<Map<String, dynamic>>> docs,
-    int idx,
-  ) {
-    final data = docSnapshot?.data();
-    final from = data?['from'] ?? '';
-    if (from != 'bot' && from != 'officer') return const SizedBox.shrink();
-
-    final text = data?['msg'] ?? '';
+  Widget _botIcons(int index, String text) {
     return Row(
       children: [
         IconButton(
           icon: const Icon(Icons.thumb_up_alt_outlined, size: 20),
-          onPressed: () => _thumbsUp(idx, docSnapshot),
+          onPressed: () => _thumbsUp(index),
         ),
         IconButton(
           icon: const Icon(Icons.thumb_down_alt_outlined, size: 20),
-          onPressed: () => _thumbsDown(idx, docSnapshot, docs),
+          onPressed: () => _thumbsDown(index),
         ),
         IconButton(
           icon: const Icon(Icons.volume_up, size: 20),
@@ -492,20 +619,17 @@ class _ChatBotPageState extends State<ChatBotPage>
         ),
         IconButton(
           icon: const Icon(Icons.translate, size: 20),
-          onPressed: () {
-            if (docSnapshot != null) _translateInPlace(docSnapshot, idx);
-          },
+          onPressed: () => _translateInPlace(index),
         ),
       ],
     );
   }
 
-  // typing indicator widget (WhatsApp style - bot)
   Widget _typingIndicatorWidget() {
     return SlideTransition(
       position: _slideAnimation,
       child: FadeTransition(
-        opacity: _slideController,
+        opacity: _fadeAnimation,
         child: Align(
           alignment: Alignment.centerLeft,
           child: Container(
@@ -519,29 +643,7 @@ class _ChatBotPageState extends State<ChatBotPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(width: 6),
-                AnimatedBuilder(
-                  animation: _dotsController,
-                  builder: (context, child) {
-                    final t = _dotsController.value;
-                    double phase(int i) {
-                      final p = (t + i * 0.2) % 1.0;
-                      return (p < 0.5) ? (p * 2) : (1 - (p - 0.5) * 2);
-                    }
-
-                    Widget dot(double s) => Container(
-                      width: 6 + 6 * s,
-                      height: 6 + 6 * s,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    );
-                    return Row(
-                      children: [dot(phase(0)), dot(phase(1)), dot(phase(2))],
-                    );
-                  },
-                ),
+                _bouncingDots(),
                 const SizedBox(width: 6),
               ],
             ),
@@ -551,58 +653,51 @@ class _ChatBotPageState extends State<ChatBotPage>
     );
   }
 
-  // officer typing widget (slide)
-  Widget _officerTypingWidget() {
-    return SlideTransition(
-      position: _officerSlideAnimation,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xffDDEBFF),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                "Officer is typing...",
-                style: TextStyle(color: Colors.blueGrey),
-              ),
-              const SizedBox(width: 10),
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ],
-          ),
-        ),
-      ),
+  Widget _bouncingDots() {
+    return AnimatedBuilder(
+      animation: _dotsController,
+      builder: (context, child) {
+        final t = _dotsController.value;
+        double phase(int i) {
+          final p = (t + i * 0.2) % 1.0;
+          return (p < 0.5) ? (p * 2) : (1 - (p - 0.5) * 2);
+        }
+
+        Widget dot(double scale) {
+          return Container(
+            width: 6 + 6 * scale,
+            height: 6 + 6 * scale,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(6),
+            ),
+          );
+        }
+
+        return Row(children: [dot(phase(0)), dot(phase(1)), dot(phase(2))]);
+      },
     );
   }
 
-  // build a single message bubble from Firestore doc
-  Widget _buildBubbleFromDoc(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-    int index,
-    List<DocumentSnapshot<Map<String, dynamic>>> docs,
-  ) {
-    final data = doc.data() ?? {};
-    final from = (data['from'] ?? '').toString();
-    final text = (data['msg'] ?? '').toString();
-    final escalated = (data['escalated'] ?? false) as bool;
-    final isUser = from == 'user';
-    final isOfficer = from == 'officer';
-    final bubbleColor = isUser
-        ? const Color(0xff058C42)
+  Widget _bubble(Map<String, dynamic> msg, int index) {
+    // Handle system typing message explicitly
+    if (msg["from"] == "sys" && msg["type"] == "typing") {
+      return _typingIndicatorWidget();
+    }
+
+    final isUser = msg["from"] == "user";
+    final isOfficer = msg["from"] == "officer";
+    final hasImage = msg["image"] != null && msg["image"] is File;
+    final escalated = msg["escalated"] == true;
+
+    Color bubbleColor = isUser
+        ? const Color.fromARGB(255, 5, 150, 105)
         : (isOfficer ? const Color(0xffd9eaff) : const Color(0xffE9F8E4));
-    final textColor = isUser
+
+    Color textColor = isUser
         ? Colors.white
-        : (isOfficer ? Colors.blue[900]! : Colors.black);
-    final imageUrl = data['image']?.toString();
+        : (isOfficer ? Colors.blue.shade900 : Colors.black);
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -611,53 +706,44 @@ class _ChatBotPageState extends State<ChatBotPage>
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.start,
         children: [
-          AnimatedSize(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeInOut,
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              margin: const EdgeInsets.symmetric(vertical: 6),
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.75,
-              ),
-              decoration: BoxDecoration(
-                color: bubbleColor,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(16),
-                  topRight: const Radius.circular(16),
-                  bottomLeft: isUser ? const Radius.circular(16) : Radius.zero,
-                  bottomRight: isUser ? Radius.zero : const Radius.circular(16),
-                ),
-                boxShadow: escalated
-                    ? [
-                        BoxShadow(
-                          color: Colors.red.withOpacity(0.15),
-                          blurRadius: 6,
-                        ),
-                      ]
-                    : null,
-              ),
-              child: imageUrl != null && imageUrl.isNotEmpty
-                  ? ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.network(imageUrl, fit: BoxFit.cover),
-                    )
-                  : Text(
-                      text,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 15,
-                        fontWeight: isOfficer
-                            ? FontWeight.w600
-                            : FontWeight.normal,
-                      ),
-                    ),
+          Container(
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.75,
             ),
+            decoration: BoxDecoration(
+              color: bubbleColor,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: escalated
+                  ? [
+                      BoxShadow(
+                        color: Colors.red.withOpacity(0.15),
+                        blurRadius: 6,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: hasImage
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(msg["image"], fit: BoxFit.cover),
+                  )
+                : Text(
+                    msg["msg"] ?? "",
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 15,
+                      fontWeight: isOfficer
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                  ),
           ),
-          if (!(from == 'user'))
+          if (!isUser && !isOfficer)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: _iconsRowForMessage(doc, docs, index),
+              child: _botIcons(index, msg["msg"] ?? ""),
             ),
         ],
       ),
@@ -666,109 +752,40 @@ class _ChatBotPageState extends State<ChatBotPage>
 
   @override
   Widget build(BuildContext context) {
-    final userId = _supabaseUserId;
+    final sendEnabled =
+        _controller.text.trim().isNotEmpty || pendingImage != null;
+
     return Scaffold(
-      backgroundColor: const Color.fromARGB(255, 243, 255, 240),
+      backgroundColor: const Color(0xffF3FFF0),
       appBar: AppBar(
-        backgroundColor: const Color(0xff058C42),
+        backgroundColor: const Color.fromARGB(255, 5, 150, 105),
+        iconTheme: const IconThemeData(color: Colors.white),
         title: const Text(
           "Digital Krishi Chatbot",
           style: TextStyle(color: Colors.white),
         ),
-        actions: [
-          // notifications icon with badge (unread count)
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: _notificationsCollection()
-                .where("read", isEqualTo: false)
-                .snapshots(),
-            builder: (context, snap) {
-              final count = snap.hasData ? snap.data!.docs.length : 0;
-              return Stack(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.notifications, color: Colors.white),
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const NotificationsPage(),
-                        ),
-                      );
-                    },
-                  ),
-                  if (count > 0)
-                    Positioned(
-                      right: 8,
-                      top: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: const BoxDecoration(
-                          color: Colors.red,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          count.toString(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
       ),
-      body: userId == null
-          ? const Center(child: Text("Please login to use the chatbot."))
+      body: isLoadingHistory
+          ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                // Chat list (real-time)
                 Expanded(
-                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                    stream: _userChatCollection()
-                        .orderBy("timestamp")
-                        .snapshots(),
-                    builder: (context, snapshot) {
-                      if (!snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      final docs = snapshot.data!.docs;
-                      final totalExtra =
-                          (loading ? 1 : 0) + (_officerTyping ? 1 : 0);
-                      return ListView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.all(12),
-                        itemCount: docs.length + totalExtra,
-                        itemBuilder: (context, idx) {
-                          // show documents first
-                          if (idx < docs.length) {
-                            final doc = docs[idx];
-                            return _buildBubbleFromDoc(doc, idx, docs);
-                          }
-
-                          // after docs, show officer typing (if active) then bot typing
-                          final extraIndex = idx - docs.length;
-                          if (_officerTyping && extraIndex == 0) {
-                            return _officerTypingWidget();
-                          }
-                          // If both present and officer was first, bot typing will be next (extraIndex 1)
-                          if (loading &&
-                              ((_officerTyping && extraIndex == 1) ||
-                                  (!_officerTyping && extraIndex == 0))) {
-                            return _typingIndicatorWidget();
-                          }
-                          return const SizedBox.shrink();
-                        },
-                      );
-                    },
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.all(12),
+                    itemCount: messages.length,
+                    itemBuilder: (c, i) => _bubble(messages[i], i),
                   ),
                 ),
-
-                // Pending image preview
+                if (loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
                 if (pendingImage != null)
                   Container(
                     margin: const EdgeInsets.symmetric(
@@ -800,8 +817,6 @@ class _ChatBotPageState extends State<ChatBotPage>
                       ],
                     ),
                   ),
-
-                // Input bar
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -811,13 +826,16 @@ class _ChatBotPageState extends State<ChatBotPage>
                   child: Row(
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.photo, color: Color(0xff058C42)),
+                        icon: const Icon(
+                          Icons.photo,
+                          color: Color.fromARGB(255, 5, 150, 105),
+                        ),
                         onPressed: _pickGallery,
                       ),
                       IconButton(
                         icon: const Icon(
                           Icons.camera_alt,
-                          color: Color(0xff058C42),
+                          color: Color.fromARGB(255, 5, 150, 105),
                         ),
                         onPressed: _pickCamera,
                       ),
@@ -842,32 +860,7 @@ class _ChatBotPageState extends State<ChatBotPage>
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () async {
-                          if (!listening) {
-                            final ok = await _speechService.initSTT();
-                            if (!ok) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text("Speech not available"),
-                                ),
-                              );
-                              return;
-                            }
-                            setState(() => listening = true);
-                            _speechService.listen((text) {
-                              setState(() {
-                                _controller.text = text;
-                                _controller
-                                    .selection = TextSelection.fromPosition(
-                                  TextPosition(offset: _controller.text.length),
-                                );
-                              });
-                            });
-                          } else {
-                            _speechService.stopListening();
-                            setState(() => listening = false);
-                          }
-                        },
+                        onTap: _toggleListening,
                         child: Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
@@ -878,7 +871,7 @@ class _ChatBotPageState extends State<ChatBotPage>
                           ),
                           child: Icon(
                             listening ? Icons.mic : Icons.mic_none,
-                            color: const Color(0xff058C42),
+                            color: const Color.fromARGB(255, 5, 150, 105),
                           ),
                         ),
                       ),
@@ -886,17 +879,11 @@ class _ChatBotPageState extends State<ChatBotPage>
                       IconButton(
                         icon: Icon(
                           Icons.send,
-                          color:
-                              (_controller.text.trim().isNotEmpty ||
-                                  pendingImage != null)
-                              ? const Color(0xff058C42)
+                          color: sendEnabled
+                              ? const Color.fromARGB(255, 5, 150, 105)
                               : Colors.grey,
                         ),
-                        onPressed:
-                            (_controller.text.trim().isNotEmpty ||
-                                pendingImage != null)
-                            ? _send
-                            : null,
+                        onPressed: sendEnabled ? _send : null,
                       ),
                     ],
                   ),

@@ -32,7 +32,7 @@ class _DiseasePageState extends State<DiseasePage>
     // Initialize animation
     _scanAnimationController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(seconds: 3),
     );
 
     _scanAnimationController.addListener(() {
@@ -54,7 +54,7 @@ class _DiseasePageState extends State<DiseasePage>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('AI model loaded successfully!'),
-            backgroundColor: Colors.green,
+            backgroundColor: Color.fromARGB(255, 76, 175, 119),
             duration: Duration(seconds: 2),
           ),
         );

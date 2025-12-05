@@ -1,4 +1,4 @@
-// ignore_for_file: use_build_context_synchronously
+// ignore_for_file: unused_field, unused_element
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -37,6 +37,7 @@ class _PostDetailPageState extends State<PostDetailPage>
   // Seasonal animation controllers
   late AnimationController _seasonController;
   late AnimationController _petalController;
+  late Animation<double> _seasonAnimation;
 
   // Seasonal colors and data
   final List<SeasonTheme> _seasons = [
@@ -154,6 +155,7 @@ class _PostDetailPageState extends State<PostDetailPage>
       setState(() {
         _isUploading = false;
       });
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to comment: $e')));
@@ -177,6 +179,7 @@ class _PostDetailPageState extends State<PostDetailPage>
       }
     } catch (e) {
       debugPrint('Error picking image: $e');
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to pick image: $e')));
@@ -200,6 +203,23 @@ class _PostDetailPageState extends State<PostDetailPage>
   }
 
   // ADD THIS ENTIRE FUNCTION:
+  Future<List<Map<String, dynamic>>> _fetchReplies(
+    String parentCommentId,
+  ) async {
+    try {
+      final response = await supabase
+          .from('comments')
+          .select()
+          .eq('post_id', widget.post['id'])
+          .eq('parent_comment_id', parentCommentId)
+          .order('created_at');
+
+      return List<Map<String, dynamic>>.from(response);
+    } catch (e) {
+      debugPrint('Error fetching replies: $e');
+      return [];
+    }
+  }
 
   void _refreshComments() {
     setState(() {
@@ -257,6 +277,10 @@ class _PostDetailPageState extends State<PostDetailPage>
       duration: const Duration(milliseconds: 100),
       vsync: this,
     )..repeat();
+
+    _seasonAnimation = Tween<double>(begin: 0, end: 1).animate(
+      CurvedAnimation(parent: _seasonController, curve: Curves.easeInOut),
+    );
 
     _initializePetals();
 
@@ -975,6 +999,7 @@ class CommentWidget extends StatefulWidget {
 class _CommentWidgetState extends State<CommentWidget> {
   final supabase = Supabase.instance.client;
   List<Map<String, dynamic>> _replies = [];
+  bool _loadingReplies = false;
   bool _showReplies = false;
 
   @override
@@ -984,7 +1009,9 @@ class _CommentWidgetState extends State<CommentWidget> {
   }
 
   Future<void> _loadReplies() async {
-    setState(() {});
+    setState(() {
+      _loadingReplies = true;
+    });
 
     try {
       final response = await supabase
@@ -996,10 +1023,13 @@ class _CommentWidgetState extends State<CommentWidget> {
 
       setState(() {
         _replies = List<Map<String, dynamic>>.from(response);
+        _loadingReplies = false;
       });
     } catch (e) {
       debugPrint('Error loading replies: $e');
-      setState(() {});
+      setState(() {
+        _loadingReplies = false;
+      });
     }
   }
 

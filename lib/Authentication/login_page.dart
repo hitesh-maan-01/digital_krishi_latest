@@ -1,9 +1,12 @@
-// ignore_for_file: use_build_context_synchronously
+// ignore_for_file: depend_on_referenced_packages, use_build_context_synchronously
 
 import 'package:digital_krishi/main.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'signup_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'phone_login_page.dart'; // Add this import
+// import '../screens/home_page.dart';
 
 // --- Shared Constants for Theme ---
 const Color _primaryGreen = Color(0xFF4CAF50); // Lighter Green
@@ -22,6 +25,7 @@ class _LoginPageState extends State<LoginPage> {
   final passwordController = TextEditingController();
   bool loading = false;
   bool _rememberMe = false; // Added for the 'Remember me' checkbox
+  bool _obscurePassword = true;
 
   Future<void> login() async {
     setState(() => loading = true);
@@ -33,25 +37,79 @@ class _LoginPageState extends State<LoginPage> {
       );
 
       if (response.user != null) {
+        // Check if email is verified
+        if (response.user!.emailConfirmedAt == null) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Please verify your email before logging in.'),
+                duration: Duration(seconds: 3),
+              ),
+            );
+            // Sign out the unverified user
+            await supabase.auth.signOut();
+          }
+          return;
+        }
+
+        // Save session persistence if "Remember me" is checked
+        if (_rememberMe) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('remember_me', true);
+        }
+
         if (context.mounted) {
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(builder: (_) => const MainScreen()),
           );
         }
-      } else {
-        // ... (Error handling remains the same)
       }
     } on AuthException catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Login failed: ${e.message}')));
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Login failed: ${e.message}')));
+      }
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Unexpected error: $e')));
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unexpected error: $e')));
+      }
     } finally {
       setState(() => loading = false);
+    }
+  }
+
+  Future<void> resendVerificationEmail() async {
+    if (emailController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your email address')),
+      );
+      return;
+    }
+
+    try {
+      final supabase = Supabase.instance.client;
+      await supabase.auth.resend(
+        type: OtpType.signup,
+        email: emailController.text.trim(),
+      );
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Verification email resent! Check your inbox.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to resend email: $e')));
+      }
     }
   }
 
@@ -143,16 +201,23 @@ class _LoginPageState extends State<LoginPage> {
                       decoration: InputDecoration(
                         labelText: 'Password',
                         border: const UnderlineInputBorder(),
-                        suffixIcon: const Icon(
-                          Icons.visibility_off_outlined,
-                          color: Colors.grey,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: Colors.grey,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
                         ),
                         floatingLabelStyle: const TextStyle(color: _darkGreen),
                         focusedBorder: const UnderlineInputBorder(
                           borderSide: BorderSide(color: _darkGreen),
                         ),
                       ),
-                      obscureText: true,
+                      obscureText: _obscurePassword,
                     ),
                     const SizedBox(height: 8),
 
@@ -200,6 +265,7 @@ class _LoginPageState extends State<LoginPage> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
+                          elevation: 2, // Add this line
                         ),
                         child: loading
                             ? const CircularProgressIndicator(
@@ -212,6 +278,53 @@ class _LoginPageState extends State<LoginPage> {
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
+                      ),
+                    ),
+                    const SizedBox(height: 16), // Only one spacing needed
+                    // OR divider
+                    Row(
+                      children: const [
+                        Expanded(child: Divider()),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                          child: Text(
+                            'OR',
+                            style: TextStyle(color: Colors.grey),
+                          ),
+                        ),
+                        Expanded(child: Divider()),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Phone Login Button (THIS WAS MISSING!)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const PhoneLoginPage(),
+                            ),
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _darkGreen,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          side: const BorderSide(color: _darkGreen),
+                        ),
+                        icon: const Icon(Icons.phone),
+                        label: const Text(
+                          'Login with Phone',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -239,6 +352,18 @@ class _LoginPageState extends State<LoginPage> {
                       ],
                     ),
                     const SizedBox(height: 50),
+                    const SizedBox(height: 16),
+
+                    // Resend Verification Link
+                    Center(
+                      child: TextButton(
+                        onPressed: resendVerificationEmail,
+                        child: const Text(
+                          'Didn\'t receive verification email? Resend',
+                          style: TextStyle(color: _darkGreen, fontSize: 12),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

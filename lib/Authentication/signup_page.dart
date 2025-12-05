@@ -2,7 +2,6 @@
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../screens/home_page.dart';
 import 'login_page.dart'; // Import to link back
 
 // --- Shared Constants for Theme ---
@@ -21,19 +20,23 @@ class _SignupPageState extends State<SignupPage> {
   final nameController = TextEditingController();
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
+  final lastNameController = TextEditingController();
+
   final confirmPasswordController =
       TextEditingController(); // Added Confirm Password
+  // Add after line 17 (after confirmPasswordController)
+  final phoneController = TextEditingController();
   bool loading = false;
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
 
   Future<void> signup() async {
-    // Basic validation
+    // Validation
     if (passwordController.text.trim() !=
         confirmPasswordController.text.trim()) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Signup failed: Passwords do not match.'),
-          ),
+          const SnackBar(content: Text('Passwords do not match.')),
         );
       }
       return;
@@ -43,28 +46,55 @@ class _SignupPageState extends State<SignupPage> {
     try {
       final supabase = Supabase.instance.client;
 
-      // Sign up with name in metadata - the trigger will handle profile creation
+      // Sign up with metadata - trigger will auto-create profile
       final authResponse = await supabase.auth.signUp(
         email: emailController.text.trim(),
         password: passwordController.text.trim(),
+        // phone: phoneController.text.trim().isNotEmpty
+        //     ? phoneController.text.trim()
+        //     : null,
         data: {
-          'name': nameController.text
-              .trim(), // This gets stored in raw_user_meta_data
+          'name':
+              '${nameController.text.trim()} ${lastNameController.text.trim()}', // Combined name
+          'language': 'Malayalam', // Default language
         },
+        // emailRedirectTo: 'digitalkrishi://login-callback', // Your app deep link
       );
 
-      final user = authResponse.user;
-      if (user != null) {
-        // No need to manually insert into users table - trigger handles it
+      if (authResponse.user != null) {
         if (context.mounted) {
-          // Navigate to home page after successful signup
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => const HomePage()),
+          // Show email verification message
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => AlertDialog(
+              title: const Text('Verify Your Email'),
+              content: Text(
+                'We\'ve sent a verification email to:\n${emailController.text.trim()}\n\n'
+                'Click the link in the email to verify your account. Once verified, you can log in!',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).pop(); // Close dialog
+                    // Navigate back to login page instead of MainScreen
+                    Navigator.pushReplacement(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginPage()),
+                    );
+                  },
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
           );
         }
-      } else {
-        throw Exception('User creation failed');
+      }
+    } on AuthException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Signup failed: ${e.message}')));
       }
     } catch (e) {
       if (context.mounted) {
@@ -75,6 +105,17 @@ class _SignupPageState extends State<SignupPage> {
     } finally {
       setState(() => loading = false);
     }
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    lastNameController.dispose(); // Add this
+    emailController.dispose();
+    passwordController.dispose();
+    confirmPasswordController.dispose();
+    phoneController.dispose();
+    super.dispose();
   }
 
   @override
@@ -151,8 +192,9 @@ class _SignupPageState extends State<SignupPage> {
                     ),
                     const SizedBox(height: 24),
                     // Last Name Field - Placeholder, assuming design uses two name fields
-                    const TextField(
-                      decoration: InputDecoration(
+                    TextField(
+                      controller: lastNameController, // Add this line
+                      decoration: const InputDecoration(
                         labelText: 'Last Name',
                         border: UnderlineInputBorder(),
                         focusedBorder: UnderlineInputBorder(
@@ -180,30 +222,53 @@ class _SignupPageState extends State<SignupPage> {
                     // Password Field
                     TextField(
                       controller: passwordController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Password',
-                        border: UnderlineInputBorder(),
-                        focusedBorder: UnderlineInputBorder(
+                        border: const UnderlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: Colors.grey,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                        ),
+                        focusedBorder: const UnderlineInputBorder(
                           borderSide: BorderSide(color: _darkGreen),
                         ),
-                        floatingLabelStyle: TextStyle(color: _darkGreen),
+                        floatingLabelStyle: const TextStyle(color: _darkGreen),
                       ),
-                      obscureText: true,
+                      obscureText: _obscurePassword,
                     ),
                     const SizedBox(height: 24),
 
                     // Confirm Password Field
                     TextField(
                       controller: confirmPasswordController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Confirm Password',
-                        border: UnderlineInputBorder(),
-                        focusedBorder: UnderlineInputBorder(
+                        border: const UnderlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscureConfirmPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: Colors.grey,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscureConfirmPassword =
+                                !_obscureConfirmPassword,
+                          ),
+                        ),
+                        focusedBorder: const UnderlineInputBorder(
                           borderSide: BorderSide(color: _darkGreen),
                         ),
-                        floatingLabelStyle: TextStyle(color: _darkGreen),
+                        floatingLabelStyle: const TextStyle(color: _darkGreen),
                       ),
-                      obscureText: true,
+                      obscureText: _obscureConfirmPassword,
                     ),
                     const SizedBox(height: 32),
 
@@ -229,6 +294,7 @@ class _SignupPageState extends State<SignupPage> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
+                          elevation: 2, // Add this line
                         ),
                         child: loading
                             ? const CircularProgressIndicator(

@@ -1,5 +1,5 @@
-// ignore_for_file: use_build_context_synchronously
-
+// Change the build method to use AnimatedButtonWrapper
+// ...
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -159,6 +159,7 @@ class _NewPostPageState extends State<NewPostPage> {
         if (uploaded != null) {
           mediaUrl = uploaded;
         } else {
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Failed to upload media')),
           );
@@ -183,12 +184,14 @@ class _NewPostPageState extends State<NewPostPage> {
         });
       }
       if (context.mounted) {
+        if (!mounted) return;
         Navigator.of(
           context,
         ).pop(true); // Return true to indicate a refresh is needed
       }
     } catch (e) {
       debugPrint('Save post failed: $e');
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to save post: $e')));

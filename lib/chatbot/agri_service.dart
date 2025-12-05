@@ -1,4 +1,4 @@
-// ignore_for_file: constant_identifier_names, unnecessary_type_check, depend_on_referenced_packages, prefer_interpolation_to_compose_strings
+// ignore_for_file: unnecessary_type_check, constant_identifier_names, prefer_interpolation_to_compose_strings
 
 import 'dart:convert';
 import 'dart:io';
@@ -6,7 +6,8 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 class AgriService {
-  static const String GEMINI_API_KEY = ""; // replace
+  static const String GEMINI_API_KEY =
+      "AIzaSyDZfjv0sRNNadI8wXcdbCDu5EvzUGCObkM"; // replace
 
   String _extractTextFromResponse(Map<String, dynamic> jsonBody) {
     try {
@@ -90,16 +91,23 @@ class AgriService {
         """
 You are a trusted Agricultural Assistant for farmers in Kerala.
 
+CRITICAL LANGUAGE RULE:
+- You MUST respond in THE EXACT SAME LANGUAGE as the farmer's query.
+- If query is in English → respond in English
+- If query is in Hindi → respond in Hindi  
+- If query is in Malayalam → respond in Malayalam
+- If query is in mixed language (Hinglish) → respond in mixed language
+- DO NOT switch languages unless the farmer switches first
+
 Instructions:
 1. Use ONLY ICAR, KAU, IMD, govt bulletins & verified agri data.
-2. Answer short (2–4 lines) in simple farmer language.
+2. Keep answers short (2–4 lines) in simple, clear language.
 3. Add source at end.
-4. If image attached → analyze and diagnose, prevention.
+4. If image attached → analyze and diagnose, suggest prevention.
 5. If unsure → say "Please contact Krishi Officer."
 6. Use helpful emojis.
 7. Use previous chat context for better relevance.
-8. Response in same language in which query is send.
-9. If new query is related to previous query response based on previous query, otherwise new response.
+8. If new query relates to previous conversation, build on it; otherwise start fresh.
 
 Conversation Context:
 $context
@@ -140,7 +148,7 @@ $imagePart
       if (response.statusCode == 200 && jsonBody != null) {
         final extracted = _extractTextFromResponse(jsonBody);
         if (extracted.trim().isEmpty) {
-          return "⚠️ API returned unexpected content. Please try again.";
+          return "⚠ API returned unexpected content. Please try again.";
         }
         return extracted;
       } else {
@@ -148,18 +156,18 @@ $imagePart
           final err = jsonBody['error'];
           if (err is Map && err['message'] != null) {
             final msg = err['message'].toString();
-            return "⚠️ API ERROR: $msg";
+            return "⚠ API ERROR: $msg";
           }
         }
         final bodyPreview = (response.body.length > 800)
             ? response.body.substring(0, 800) + "..."
             : response.body;
-        return "⚠️ API ERROR (status ${response.statusCode}): $bodyPreview";
+        return "⚠ API ERROR (status ${response.statusCode}): $bodyPreview";
       }
     } on TimeoutException {
       return "⏳ Server took too long. Please try again.";
     } catch (e) {
-      return "⚠️ ERROR: $e";
+      return "⚠ ERROR: $e";
     }
   }
 
