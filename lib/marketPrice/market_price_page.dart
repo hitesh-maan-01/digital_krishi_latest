@@ -1,5 +1,3 @@
-// ignore_for_file: depend_on_referenced_packages
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shimmer/shimmer.dart';
@@ -204,11 +202,11 @@ class _MarketPricePageState extends State<MarketPricePage> {
                     ),
                   ),
                   Text(
-                    "₹${price.modalPrice.toStringAsFixed(2)}",
-                    style: GoogleFonts.poppins(
-                      fontSize: 20,
+                    "₹ ${price.modalPrice} per ${price.weightUnit}",
+                    style: TextStyle(
+                      fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Colors.green,
+                      color: Color.fromARGB(255, 5, 150, 105),
                     ),
                   ),
                 ],

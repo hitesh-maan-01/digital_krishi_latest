@@ -1,15 +1,19 @@
-// ignore_for_file: depend_on_referenced_packages, use_build_context_synchronously, deprecated_member_use, unused_local_variable, unused_element
+// ignore_for_file: use_build_context_synchronously, deprecated_member_use, unused_element
 
 import 'dart:async';
 import 'dart:io';
 import 'package:digital_krishi/notification/notification_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../chatbot/agri_service.dart';
+import '../services/log_service.dart';
 import '../chatbot/speech_service.dart';
+
+// import 'api_service.dart';
 
 class ChatBotPage extends StatefulWidget {
   const ChatBotPage({super.key});
@@ -30,10 +34,18 @@ class _ChatBotPageState extends State<ChatBotPage>
   List<Map<String, dynamic>> messages = [];
   bool loading = false;
   bool listening = false;
+  bool _offlineMode = false;
+  bool _isOnline = true;
+  String farmerName = "Unknown Farmer";
+
   String? currentSessionId;
   bool isLoadingHistory = true;
 
   File? pendingImage;
+
+  // ✅ Auto-send timer for voice input
+  Timer? _voiceAutoSendTimer;
+  final Duration _autoSendDelay = const Duration(seconds: 2);
 
   final List<String> translationOptions = [
     "English",
@@ -49,17 +61,14 @@ class _ChatBotPageState extends State<ChatBotPage>
   late final AnimationController _dotsController;
   late final Animation<double> _fadeAnimation;
 
-  // ---------- NEW: keep track of processed Firestore doc IDs to avoid duplicates
-  final Set<String> _processedOfficerDocIds = {};
+  final Set<String> _processedEscalationIds = {};
 
-  // Firestore subscription so we can cancel if needed (optional)
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _queriesSub;
 
   @override
   void initState() {
     super.initState();
 
-    // initialize animations FIRST (so UI/typing indicator can use them immediately)
     _slideController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
@@ -81,11 +90,43 @@ class _ChatBotPageState extends State<ChatBotPage>
     _dotsController.repeat();
 
     _speechService.initSTT();
+    _service.initializeOfflineMode();
+    _checkInitialConnectivity();
+    _startConnectivityMonitoring();
 
-    // Initialize chat session first, then start listening to Firestore
-    // so we have a valid supabase user id and session id available.
     _initializeChatSession().whenComplete(() {
       _listenToOfficerReplies();
+    });
+  }
+
+  Future<void> _checkInitialConnectivity() async {
+    final isConnected = await _service.connectivityService.checkConnectivity();
+    if (mounted) {
+      setState(() {
+        _isOnline = isConnected;
+      });
+    }
+  }
+
+  void _startConnectivityMonitoring() {
+    _service.connectivityService.startMonitoring((isConnected) {
+      if (mounted && _isOnline != isConnected) {
+        setState(() {
+          _isOnline = isConnected;
+        });
+
+        final message = isConnected
+            ? '🌐 Internet connected - Using AI assistant'
+            : '📱 Internet lost - Switched to offline mode';
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            duration: const Duration(seconds: 2),
+            backgroundColor: isConnected ? Colors.green : Colors.orange,
+          ),
+        );
+      }
     });
   }
 
@@ -96,7 +137,27 @@ class _ChatBotPageState extends State<ChatBotPage>
     _controller.dispose();
     _scroll.dispose();
     _queriesSub?.cancel();
+    _voiceAutoSendTimer?.cancel(); // ✅ Clean up timer
+    _service.dispose();
     super.dispose();
+  }
+
+  void _toggleOfflineMode() {
+    setState(() {
+      _offlineMode = !_offlineMode;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _offlineMode
+              ? '📱 Offline Mode Enabled - Using local knowledge base'
+              : '🌐 Online Mode Enabled - Using AI assistant',
+        ),
+        duration: const Duration(seconds: 2),
+        backgroundColor: _offlineMode ? Colors.orange : Colors.green,
+      ),
+    );
   }
 
   // ============================================================================
@@ -119,7 +180,6 @@ class _ChatBotPageState extends State<ChatBotPage>
             ),
           );
 
-          // Sign out unverified user and redirect
           if (user != null && user.emailConfirmedAt == null) {
             await _supabase.auth.signOut();
             Navigator.of(context).pushReplacementNamed('/login');
@@ -131,7 +191,20 @@ class _ChatBotPageState extends State<ChatBotPage>
 
       final userId = user.id;
 
-      // Get or create active session
+      try {
+        final profile = await _supabase
+            .from('farmer_profiles')
+            .select('name')
+            .eq('id', userId)
+            .maybeSingle();
+
+        if (profile != null && profile['name'] != null) {
+          farmerName = profile['name'];
+        }
+      } catch (e) {
+        debugPrint('Error fetching farmer name: $e');
+      }
+
       final existingSessions = await _supabase
           .from('chat_sessions')
           .select()
@@ -144,7 +217,6 @@ class _ChatBotPageState extends State<ChatBotPage>
         currentSessionId = existingSessions[0]['id'];
         await _loadChatHistory();
       } else {
-        // Create new session
         final newSession = await _supabase
             .from('chat_sessions')
             .insert({
@@ -186,24 +258,62 @@ class _ChatBotPageState extends State<ChatBotPage>
             'msg': msg['content'],
             'image': null,
             'escalated': false,
+            'message_id': msg['id'],
           };
         }).toList();
       });
 
+      await _markExistingOfficerMessagesAsProcessed();
       _scrollDown();
     } catch (e) {
       debugPrint('Error loading chat history: $e');
     }
   }
 
+  Future<void> _markExistingOfficerMessagesAsProcessed() async {
+    try {
+      final userId = _supabase.auth.currentUser?.id;
+      if (userId == null) return;
+
+      final escalations = await FirebaseFirestore.instance
+          .collection("escalations")
+          .where("userId", isEqualTo: userId)
+          .get();
+
+      debugPrint('Found ${escalations.docs.length} total escalations for user');
+
+      for (var doc in escalations.docs) {
+        final data = doc.data();
+        final officerResponse = (data["officer_response"] as String?)?.trim();
+
+        if (officerResponse == null || officerResponse.isEmpty) continue;
+
+        final alreadyInChat = messages.any(
+          (msg) => msg['from'] == 'officer' && msg['msg'] == officerResponse,
+        );
+
+        if (alreadyInChat) {
+          _processedEscalationIds.add(doc.id);
+          debugPrint(
+            'Marked escalation ${doc.id} as processed (already in chat)',
+          );
+        }
+      }
+
+      debugPrint(
+        'Total processed escalations: ${_processedEscalationIds.length}',
+      );
+    } catch (e) {
+      debugPrint('Error marking existing officer messages: $e');
+    }
+  }
+
   Future<void> _saveChatMessage(String role, String content) async {
     try {
       if (currentSessionId == null) {
-        // Try to initialize session before saving
         await _initializeChatSession();
         if (currentSessionId == null) {
-          // still null: cannot save to supabase
-          debugPrint('Cannot save chat message — no active session.');
+          debugPrint('Cannot save chat message – no active session.');
           return;
         }
       }
@@ -215,13 +325,12 @@ class _ChatBotPageState extends State<ChatBotPage>
       await _supabase.from('chat_messages').insert({
         'session_id': currentSessionId,
         'user_id': userId,
-        'role': role, // e.g., 'user', 'assistant', 'officer'
+        'role': role,
         'content': content,
         'language': 'Malayalam',
         'voice_input': listening,
       });
 
-      // Update session activity and message count
       await _supabase
           .from('chat_sessions')
           .update({
@@ -235,47 +344,64 @@ class _ChatBotPageState extends State<ChatBotPage>
   }
 
   // ============================================================================
-  // FIREBASE ESCALATION SYSTEM (UPDATED)
+  // FIREBASE ESCALATION SYSTEM
   // ============================================================================
 
   void _listenToOfficerReplies() {
-    // Use Supabase user id if available, else fallback to legacy constant
-    final supaUserId = _supabase.auth.currentUser?.id ?? "FARMER_USER_ID";
+    final supaUserId = _supabase.auth.currentUser?.id;
+    if (supaUserId == null) {
+      debugPrint("No user ID, cannot listen to officer replies");
+      return;
+    }
 
     try {
-      // FIXED: Listen to 'escalations' collection instead of 'queries'
       final query = FirebaseFirestore.instance
           .collection("escalations")
           .where("userId", isEqualTo: supaUserId)
-          .where(
-            "status",
-            isEqualTo: "resolved",
-          ); // Only get resolved escalations
+          .where("status", isEqualTo: "resolved");
 
-      // Cancel previous subscription if any
       _queriesSub?.cancel();
+
+      debugPrint(
+        "Starting to listen for officer replies for user: $supaUserId",
+      );
+
       _queriesSub = query.snapshots().listen(
         (querySnapshot) async {
+          debugPrint(
+            "Received ${querySnapshot.docs.length} resolved escalations",
+          );
+
           for (var doc in querySnapshot.docs) {
-            // De-duplicate by Firestore document id
-            if (_processedOfficerDocIds.contains(doc.id)) continue;
-
+            final docId = doc.id;
             final data = doc.data();
-            // FIXED: Use 'officer_response' field instead of 'response'
-            final String? officerReply = (data["officer_response"] as String?)
-                ?.trim();
-            final String? status = data["status"] as String?;
 
-            // If no reply text, skip but mark processed so we don't loop forever
-            if (officerReply == null || officerReply.isEmpty) {
-              _processedOfficerDocIds.add(doc.id);
+            if (_processedEscalationIds.contains(docId)) {
               continue;
             }
 
-            // Mark as processed (prevents duplicates on subsequent snapshots)
-            _processedOfficerDocIds.add(doc.id);
+            final String? officerReply = (data["officer_response"] as String?)
+                ?.trim();
 
-            // Add to UI
+            if (officerReply == null || officerReply.isEmpty) {
+              continue;
+            }
+
+            final alreadyExists = messages.any(
+              (msg) => msg['from'] == 'officer' && msg['msg'] == officerReply,
+            );
+
+            if (alreadyExists) {
+              _processedEscalationIds.add(docId);
+              debugPrint(
+                "Message already exists in chat, marking as processed: $docId",
+              );
+              continue;
+            }
+
+            _processedEscalationIds.add(docId);
+            debugPrint("✅ NEW officer reply from escalation: $docId");
+
             if (mounted) {
               setState(() {
                 messages.add({
@@ -287,66 +413,64 @@ class _ChatBotPageState extends State<ChatBotPage>
               });
             }
 
-            // Save notification to Firestore (existing function)
             await _saveNotification(officerReply);
 
-            // Show platform notification (local notification)
             try {
-              NotificationService.showNotification(
+              await NotificationService.showNotification(
                 title: "Officer replied",
                 body: officerReply,
               );
             } catch (e) {
-              debugPrint('Error showing local notification: $e');
+              debugPrint("Notification Error: $e");
             }
 
-            // Save officer reply to Supabase chat storage
-            try {
-              // ensure session exists before saving
-              if (currentSessionId == null) {
-                await _initializeChatSession();
-              }
-              await _saveChatMessage('officer', officerReply);
-            } catch (e) {
-              debugPrint('Error saving officer reply to Supabase: $e');
-            }
-
+            await _saveChatMessage('assistant', officerReply);
             _scrollDown();
           }
         },
-        onError: (err) {
-          debugPrint('Error listening to officer replies: $err');
+        onError: (e) {
+          debugPrint("Officer snapshot error: $e");
         },
       );
     } catch (e) {
-      debugPrint('listenToOfficerReplies error: $e');
+      debugPrint("Listen setup error: $e");
     }
   }
 
-  // CHANGE 1: Update _saveNotification to save under user's subcollection
   Future<void> _saveNotification(String message) async {
     try {
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) return;
 
-      // Save to user's subcollection instead of root collection
+      final String dateKey = DateTime.now().toIso8601String().split("T").first;
+
       await FirebaseFirestore.instance
-          .collection("users")
+          .collection('users')
           .doc(userId)
-          .collection("notifications")
+          .collection('notifications')
+          .doc(dateKey)
+          .collection('items')
           .add({
             "message": message,
             "timestamp": Timestamp.now(),
             "read": false,
+            "type": "officer",
           });
     } catch (e) {
-      debugPrint('Error saving notification to Firestore: $e');
+      debugPrint('Save notification error: $e');
     }
   }
 
-  // ============================================================================
-  // CORE CHAT FUNCTIONS
-  // ============================================================================
+  void _copyToClipboard(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('📋 Copied to clipboard'),
+        duration: Duration(seconds: 1),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
 
   void _scrollDown() {
     Future.delayed(const Duration(milliseconds: 200), () {
@@ -373,7 +497,6 @@ class _ChatBotPageState extends State<ChatBotPage>
     final query = _controller.text.trim();
     if (query.isEmpty && pendingImage == null) return;
 
-    // Add user message to UI
     setState(() {
       messages.add({
         "from": "user",
@@ -384,7 +507,6 @@ class _ChatBotPageState extends State<ChatBotPage>
       loading = true;
     });
 
-    // Save user message to Supabase
     if (query.isNotEmpty) {
       await _saveChatMessage('user', query);
     }
@@ -396,15 +518,12 @@ class _ChatBotPageState extends State<ChatBotPage>
 
     _scrollDown();
 
-    // Show typing indicator (add system typing message)
     setState(() {
       messages.add({"from": "sys", "type": "typing"});
     });
 
-    // start typing animation
     _slideController.forward();
 
-    // Call API
     String ans;
     try {
       ans = await _service.sendMessage(
@@ -413,10 +532,9 @@ class _ChatBotPageState extends State<ChatBotPage>
         lastMessages: last3,
       );
     } catch (e) {
-      ans = "⚠ ERROR: $e";
+      ans = "⚠️ ERROR: $e";
     }
 
-    // Remove typing indicator and add bot message
     _slideController.reverse();
     setState(() {
       messages.removeWhere((m) => m["from"] == "sys" && m["type"] == "typing");
@@ -429,9 +547,7 @@ class _ChatBotPageState extends State<ChatBotPage>
       loading = false;
     });
 
-    // Save bot message to Supabase
     await _saveChatMessage('assistant', ans);
-
     _scrollDown();
   }
 
@@ -457,6 +573,7 @@ class _ChatBotPageState extends State<ChatBotPage>
     }
   }
 
+  // ✅ ENHANCED VOICE INPUT WITH AUTO-SEND
   void _toggleListening() async {
     if (!listening) {
       final initialized = await _speechService.initSTT();
@@ -467,6 +584,7 @@ class _ChatBotPageState extends State<ChatBotPage>
         return;
       }
       setState(() => listening = true);
+
       _speechService.listen((text) {
         setState(() {
           _controller.text = text;
@@ -474,8 +592,19 @@ class _ChatBotPageState extends State<ChatBotPage>
             TextPosition(offset: _controller.text.length),
           );
         });
+
+        // ✅ Reset auto-send timer on each new speech input
+        _voiceAutoSendTimer?.cancel();
+        _voiceAutoSendTimer = Timer(_autoSendDelay, () {
+          if (listening && _controller.text.trim().isNotEmpty) {
+            _speechService.stopListening();
+            setState(() => listening = false);
+            _send(); // ✅ Auto-send after pause
+          }
+        });
       });
     } else {
+      _voiceAutoSendTimer?.cancel();
       _speechService.stopListening();
       setState(() => listening = false);
     }
@@ -491,70 +620,175 @@ class _ChatBotPageState extends State<ChatBotPage>
     );
   }
 
-  // FIREBASE ESCALATION (UNCHANGED)
+  // ✅ VOICE ESCALATION SUPPORT
   void _thumbsDown(int msgIndex) {
     showDialog(
       context: context,
       builder: (ctx) {
         final TextEditingController reasonCtrl = TextEditingController();
-        return AlertDialog(
-          title: const Text("Escalation / Feedback"),
-          titleTextStyle: TextStyle(color: Color.fromARGB(255, 5, 150, 105)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text("Tell us why this answer is not helpful."),
-              TextField(
-                controller: reasonCtrl,
-                decoration: const InputDecoration(hintText: "Reason"),
+        bool isRecordingReason = false;
+
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text("Escalation / Feedback"),
+              titleTextStyle: const TextStyle(
+                color: Color.fromARGB(255, 5, 150, 105),
               ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(
-                "Cancel",
-                style: TextStyle(color: Color.fromARGB(255, 5, 150, 105)),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text("Tell us why this answer is not helpful."),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: InputDecoration(
+                      hintText: "Reason",
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          isRecordingReason ? Icons.mic : Icons.mic_none,
+                          color: isRecordingReason
+                              ? Colors.red
+                              : const Color.fromARGB(255, 5, 150, 105),
+                        ),
+                        onPressed: () async {
+                          if (!isRecordingReason) {
+                            final initialized = await _speechService.initSTT();
+                            if (!initialized) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text("Speech not available"),
+                                ),
+                              );
+                              return;
+                            }
+                            setDialogState(() => isRecordingReason = true);
 
-                final botReply = messages[msgIndex]["msg"];
-                final userMessage =
-                    (msgIndex > 0 && messages[msgIndex - 1]["from"] == "user")
-                    ? messages[msgIndex - 1]["msg"]
-                    : "Unknown";
-
-                await FirebaseFirestore.instance.collection("escalations").add({
-                  "userId":
-                      _supabase.auth.currentUser?.id ??
-                      "FARMER_USER_ID", // ADD THIS
-                  "user_message": userMessage,
-                  "bot_reply": botReply,
-                  "reason": reasonCtrl.text.trim(),
-                  "timestamp": Timestamp.now(),
-                  "status": "pending",
-                  "userSatisfied": false,
-                });
-
-                setState(() => messages[msgIndex]["escalated"] = true);
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Escalation submitted.")),
-                  snackBarAnimationStyle: AnimationStyle(
-                    curve: FlippedCurve(Curves.bounceIn),
+                            _speechService.listen((text) {
+                              setDialogState(() {
+                                reasonCtrl.text = text;
+                                reasonCtrl
+                                    .selection = TextSelection.fromPosition(
+                                  TextPosition(offset: reasonCtrl.text.length),
+                                );
+                              });
+                            });
+                          } else {
+                            _speechService.stopListening();
+                            setDialogState(() => isRecordingReason = false);
+                          }
+                        },
+                      ),
+                    ),
+                    maxLines: 3,
                   ),
-                );
-              },
-              child: const Text(
-                "Escalate",
-                style: TextStyle(color: Color.fromARGB(255, 33, 139, 75)),
+                ],
               ),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (isRecordingReason) {
+                      _speechService.stopListening();
+                    }
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text(
+                    "Cancel",
+                    style: TextStyle(color: Color.fromARGB(255, 5, 150, 105)),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    if (isRecordingReason) {
+                      _speechService.stopListening();
+                    }
+                    Navigator.pop(ctx);
+
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text("Submitting escalation..."),
+                          duration: Duration(seconds: 1),
+                        ),
+                      );
+                    }
+
+                    try {
+                      final botReply = messages[msgIndex]["msg"];
+                      final userMessage =
+                          (msgIndex > 0 &&
+                              messages[msgIndex - 1]["from"] == "user")
+                          ? messages[msgIndex - 1]["msg"]
+                          : "Unknown";
+
+                      final profile = await _getFarmerProfile();
+                      final currentUser = _supabase.auth.currentUser;
+
+                      if (currentUser == null) {
+                        throw Exception("User not authenticated");
+                      }
+
+                      await FirebaseFirestore.instance
+                          .collection("escalations")
+                          .add({
+                            "userId": currentUser.id,
+                            "farmer_name": profile["name"] ?? "Unknown",
+                            "farmer_phone": profile["contact_number"] ?? "N/A",
+                            "farmer_district": profile["district"] ?? "N/A",
+                            "farmer_state": profile["state"] ?? "N/A",
+                            "user_message": userMessage,
+                            "bot_reply": botReply,
+                            "reason": reasonCtrl.text.trim(),
+                            "timestamp": Timestamp.now(),
+                            "status": "pending",
+                            "userSatisfied": false,
+                          });
+
+                      if (mounted) {
+                        setState(() {
+                          messages[msgIndex]["escalated"] = true;
+                        });
+
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              "✅ Escalation submitted successfully!",
+                            ),
+                            backgroundColor: Colors.green,
+                            duration: Duration(seconds: 3),
+                          ),
+                        );
+                      }
+                      LogService.write("Escalation submitted successfully");
+
+                      debugPrint("✅ Escalation submitted successfully");
+                    } catch (e) {
+                      debugPrint("❌ Error submitting escalation: $e");
+                      LogService.write("ERROR submitting escalation: $e");
+
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text("Failed to submit: ${e.toString()}"),
+                            backgroundColor: Colors.red,
+                            duration: const Duration(seconds: 4),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color.fromARGB(255, 5, 150, 105),
+                  ),
+                  child: const Text(
+                    "Escalate",
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -575,7 +809,6 @@ class _ChatBotPageState extends State<ChatBotPage>
               onTap: () async {
                 Navigator.pop(ctx);
 
-                final old = messages[index]["msg"];
                 setState(
                   () => messages[index]["msg"] = "⏳ Translating to $lang...",
                 );
@@ -600,6 +833,28 @@ class _ChatBotPageState extends State<ChatBotPage>
         );
       },
     );
+  }
+
+  Future<Map<String, dynamic>> _getFarmerProfile() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) {
+      debugPrint("❌ No user found in _getFarmerProfile");
+      return {};
+    }
+
+    try {
+      final data = await Supabase.instance.client
+          .from('farmer_profiles')
+          .select()
+          .eq('id', user.id)
+          .single();
+
+      debugPrint("✅ Farmer profile fetched: ${data['name']}");
+      return data;
+    } catch (e) {
+      debugPrint("❌ Error fetching farmer profile: $e");
+      return {};
+    }
   }
 
   Widget _botIcons(int index, String text) {
@@ -680,8 +935,8 @@ class _ChatBotPageState extends State<ChatBotPage>
     );
   }
 
+  // ✅ ENHANCED BUBBLE WITH LONG-PRESS TO COPY
   Widget _bubble(Map<String, dynamic> msg, int index) {
-    // Handle system typing message explicitly
     if (msg["from"] == "sys" && msg["type"] == "typing") {
       return _typingIndicatorWidget();
     }
@@ -690,6 +945,7 @@ class _ChatBotPageState extends State<ChatBotPage>
     final isOfficer = msg["from"] == "officer";
     final hasImage = msg["image"] != null && msg["image"] is File;
     final escalated = msg["escalated"] == true;
+    final messageText = msg["msg"] ?? "";
 
     Color bubbleColor = isUser
         ? const Color.fromARGB(255, 5, 150, 105)
@@ -706,44 +962,52 @@ class _ChatBotPageState extends State<ChatBotPage>
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            margin: const EdgeInsets.symmetric(vertical: 6),
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.75,
-            ),
-            decoration: BoxDecoration(
-              color: bubbleColor,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: escalated
-                  ? [
-                      BoxShadow(
-                        color: Colors.red.withOpacity(0.15),
-                        blurRadius: 6,
+          GestureDetector(
+            // ✅ Long press to copy text
+            onLongPress: () {
+              if (messageText.isNotEmpty && !hasImage) {
+                _copyToClipboard(messageText);
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.of(context).size.width * 0.75,
+              ),
+              decoration: BoxDecoration(
+                color: bubbleColor,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: escalated
+                    ? [
+                        BoxShadow(
+                          color: Colors.red.withOpacity(0.15),
+                          blurRadius: 6,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: hasImage
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(msg["image"], fit: BoxFit.cover),
+                    )
+                  : Text(
+                      messageText,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 15,
+                        fontWeight: isOfficer
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
-                    ]
-                  : null,
-            ),
-            child: hasImage
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.file(msg["image"], fit: BoxFit.cover),
-                  )
-                : Text(
-                    msg["msg"] ?? "",
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 15,
-                      fontWeight: isOfficer
-                          ? FontWeight.w600
-                          : FontWeight.normal,
                     ),
-                  ),
+            ),
           ),
           if (!isUser && !isOfficer)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: _botIcons(index, msg["msg"] ?? ""),
+              child: _botIcons(index, messageText),
             ),
         ],
       ),
@@ -764,11 +1028,74 @@ class _ChatBotPageState extends State<ChatBotPage>
           "Digital Krishi Chatbot",
           style: TextStyle(color: Colors.white),
         ),
+        actions: [
+          // Connection status indicator
+          Container(
+            margin: const EdgeInsets.only(right: 8),
+            child: Row(
+              children: [
+                Icon(
+                  _isOnline ? Icons.wifi : Icons.wifi_off,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+          // Mode badge
+          Container(
+            margin: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: _isOnline ? Colors.green.shade700 : Colors.orange,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _isOnline ? 'ONLINE' : 'OFFLINE',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+        ],
       ),
       body: isLoadingHistory
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                // Connection status banner
+                if (!_isOnline)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 12,
+                    ),
+                    color: Colors.orange.shade100,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 16,
+                          color: Colors.orange.shade800,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Working in offline mode - Limited features available',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.orange.shade800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Expanded(
                   child: ListView.builder(
                     controller: _scroll,
@@ -796,6 +1123,10 @@ class _ChatBotPageState extends State<ChatBotPage>
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _isOnline ? Colors.green : Colors.orange,
+                        width: 2,
+                      ),
                     ),
                     child: Row(
                       children: [
@@ -809,7 +1140,25 @@ class _ChatBotPageState extends State<ChatBotPage>
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(child: Text("Image ready to send")),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                "Image ready to send",
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              if (!_isOnline)
+                                Text(
+                                  "⚠️ Requires internet connection",
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.orange.shade800,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                         IconButton(
                           icon: const Icon(Icons.close),
                           onPressed: () => setState(() => pendingImage = null),
@@ -826,18 +1175,44 @@ class _ChatBotPageState extends State<ChatBotPage>
                   child: Row(
                     children: [
                       IconButton(
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.photo,
-                          color: Color.fromARGB(255, 5, 150, 105),
+                          color: _isOnline
+                              ? const Color.fromARGB(255, 5, 150, 105)
+                              : Colors.grey,
                         ),
-                        onPressed: _pickGallery,
+                        onPressed: _isOnline
+                            ? _pickGallery
+                            : () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Image analysis requires internet connection',
+                                    ),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              },
                       ),
                       IconButton(
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.camera_alt,
-                          color: Color.fromARGB(255, 5, 150, 105),
+                          color: _isOnline
+                              ? const Color.fromARGB(255, 5, 150, 105)
+                              : Colors.grey,
                         ),
-                        onPressed: _pickCamera,
+                        onPressed: _isOnline
+                            ? _pickCamera
+                            : () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Image analysis requires internet connection',
+                                    ),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              },
                       ),
                       Expanded(
                         child: Container(
@@ -848,8 +1223,10 @@ class _ChatBotPageState extends State<ChatBotPage>
                           ),
                           child: TextField(
                             controller: _controller,
-                            decoration: const InputDecoration(
-                              hintText: "Ask something…",
+                            decoration: InputDecoration(
+                              hintText: _isOnline
+                                  ? "Ask something..."
+                                  : "Ask something (offline)...",
                               border: InputBorder.none,
                             ),
                             minLines: 1,

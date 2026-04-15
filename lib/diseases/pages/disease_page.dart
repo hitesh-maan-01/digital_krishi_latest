@@ -1,9 +1,10 @@
-// ignore_for_file: depend_on_referenced_packages, deprecated_member_use
+// ignore_for_file: depend_on_referenced_packages, deprecated_member_use, use_build_context_synchronously
 
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
-import '../services/pytorch_model_service.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import '../services/gemini_service.dart';
 import '../models/prediction_result.dart';
 
 class DiseasePage extends StatefulWidget {
@@ -18,64 +19,30 @@ class _DiseasePageState extends State<DiseasePage>
   File? _pickedImage;
   PredictionResult? _predictionResult;
   bool _isAnalyzing = false;
-  double _scanLinePosition = 0.0;
   String? _errorMessage;
 
   late AnimationController _scanAnimationController;
   final ImagePicker _picker = ImagePicker();
-  final PytorchModelService _modelService = PytorchModelService();
+  final GeminiService _geminiService = GeminiService();
+  final FlutterTts _tts = FlutterTts();
+
+  // Branding Colors
+  final Color primaryGreen = const Color(0xFF059669);
+  final Color accentGreen = const Color(0xFF10B981);
 
   @override
   void initState() {
     super.initState();
-
-    // Initialize animation
     _scanAnimationController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 3),
+      duration: const Duration(seconds: 2),
     );
-
-    _scanAnimationController.addListener(() {
-      if (mounted) {
-        setState(() {
-          _scanLinePosition = _scanAnimationController.value;
-        });
-      }
-    });
-
-    // Initialize model
-    _initializeModel();
-  }
-
-  Future<void> _initializeModel() async {
-    try {
-      await _modelService.initialize();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('AI model loaded successfully!'),
-            backgroundColor: Color.fromARGB(255, 76, 175, 119),
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to load AI model: $e'),
-            backgroundColor: Colors.red,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-    }
   }
 
   @override
   void dispose() {
     _scanAnimationController.dispose();
-    _modelService.dispose();
+    _tts.stop();
     super.dispose();
   }
 
@@ -96,18 +63,18 @@ class _DiseasePageState extends State<DiseasePage>
         });
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error picking image: $e')));
-      }
+      _showSnackBar('Error picking image: $e');
     }
   }
 
+  void _showSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
   Future<void> _analyzeImage() async {
-    if (_pickedImage == null) {
-      return;
-    }
+    if (_pickedImage == null) return;
 
     setState(() {
       _isAnalyzing = true;
@@ -118,498 +85,338 @@ class _DiseasePageState extends State<DiseasePage>
     _scanAnimationController.repeat(reverse: true);
 
     try {
-      final result = await _modelService.predictImage(_pickedImage!);
-
+      final result = await _geminiService.analyzeImage(_pickedImage!);
       if (mounted) {
         setState(() {
           _predictionResult = result;
           _isAnalyzing = false;
           if (result == null) {
-            _errorMessage =
-                'Could not analyze image. Please try another image.';
+            _errorMessage = 'Could not analyze image. Try again.';
           }
         });
       }
-
-      _scanAnimationController.stop();
-
-      if (result == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Could not analyze image. Please try another image.',
-              ),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-      } else {}
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isAnalyzing = false;
-          _errorMessage = 'Error analyzing image: ${e.toString()}';
-        });
-      }
-
-      _scanAnimationController.stop();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error analyzing image: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      setState(() {
+        _isAnalyzing = false;
+        _errorMessage = 'Error: $e';
+      });
     }
+    _scanAnimationController.stop();
+  }
+
+  Future<void> _speakResult() async {
+    if (_predictionResult == null) return;
+    await _tts.setLanguage("hi-IN");
+    String text = _predictionResult!.isHealthy
+        ? "${_predictionResult!.crop} पौधा स्वस्थ है।"
+        : "फसल ${_predictionResult!.crop}. बीमारी ${_predictionResult!.condition}.";
+    await _tts.speak(text);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.grey[50],
       appBar: AppBar(
         title: const Text(
-          'Detect Disease',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          'Plant Health AI',
+          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
         ),
-        backgroundColor: const Color.fromARGB(255, 5, 150, 105),
-        elevation: 1.0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
+        centerTitle: true,
+        backgroundColor: primaryGreen,
+        elevation: 0,
       ),
       body: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeroSection(),
-              const SizedBox(height: 24),
-              if (_pickedImage == null) _buildActionButtons(),
-              if (_pickedImage != null && !_isAnalyzing)
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.search, color: Colors.white),
-                  label: const Text('Analyze Image'),
-                  onPressed: _analyzeImage,
-                  style: _buttonStyle(),
-                ),
-              if (_isAnalyzing) _buildScanningAnimation(),
-              const SizedBox(height: 24),
-              _buildResultDisplay(),
-            ],
-          ),
+        child: Column(
+          children: [
+            _buildImageCard(),
+            Padding(
+              padding: const EdgeInsets.all(20.0),
+              child: Column(
+                children: [
+                  _buildActionButtons(),
+                  const SizedBox(height: 24),
+                  _buildResultSection(),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
-      backgroundColor: const Color.fromARGB(255, 240, 253, 244),
     );
   }
 
-  Widget _buildHeroSection() {
-    return SizedBox(
+  Widget _buildImageCard() {
+    return Container(
+      width: double.infinity,
       height: 300,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-        padding: const EdgeInsets.all(16.0),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF0FFF0),
-          borderRadius: BorderRadius.circular(12.0),
+      decoration: BoxDecoration(
+        color: primaryGreen,
+        borderRadius: const BorderRadius.only(
+          bottomLeft: Radius.circular(32),
+          bottomRight: Radius.circular(32),
         ),
-        child: _pickedImage != null
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(8.0),
-                child: Image.file(_pickedImage!, fit: BoxFit.contain),
-              )
-            : const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.eco_outlined,
-                    size: 48,
-                    color: Color.fromARGB(255, 5, 150, 105),
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Analyze Your Crop',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Color.fromARGB(255, 5, 150, 105),
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Upload an image of a leaf or plant to check for common diseases.',
-                    style: TextStyle(fontSize: 14, color: Colors.black54),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.1),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
+      child: Center(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            width: 260,
+            height: 240,
+            color: Colors.white.withOpacity(0.2),
+            child: Stack(
+              children: [
+                _pickedImage != null
+                    ? Image.file(
+                        _pickedImage!,
+                        fit: BoxFit.cover,
+                        width: 260,
+                        height: 240,
+                      )
+                    : const Center(
+                        child: Icon(
+                          Icons.eco_outlined,
+                          size: 80,
+                          color: Colors.white70,
+                        ),
+                      ),
+                if (_isAnalyzing) _buildScannerOverlay(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScannerOverlay() {
+    return AnimatedBuilder(
+      animation: _scanAnimationController,
+      builder: (context, child) {
+        return Stack(
+          children: [
+            Position(
+              top: _scanAnimationController.value * 240,
+              child: Container(
+                width: 260,
+                height: 4,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.white.withOpacity(0),
+                      Colors.greenAccent,
+                      Colors.white.withOpacity(0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   Widget _buildActionButtons() {
-    return Row(
-      children: [
-        Expanded(
-          child: ElevatedButton.icon(
-            icon: const Icon(Icons.photo_library_outlined, color: Colors.white),
-            label: const Text('Upload Image'),
-            onPressed: () => _pickImage(ImageSource.gallery),
-            style: _buttonStyle(),
+    if (_pickedImage == null) {
+      return Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                foregroundColor: primaryGreen,
+              ),
+              onPressed: () => _pickImage(ImageSource.gallery),
+              icon: const Icon(Icons.photo_library),
+              label: const Text("Gallery"),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: primaryGreen,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              onPressed: () => _pickImage(ImageSource.camera),
+              icon: const Icon(Icons.camera_alt),
+              label: const Text("Camera"),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return _isAnalyzing
+        ? const CircularProgressIndicator()
+        : SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: accentGreen,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+              onPressed: _analyzeImage,
+              icon: const Icon(Icons.analytics_outlined),
+              label: const Text("Run Analysis", style: TextStyle(fontSize: 16)),
+            ),
+          );
+  }
+
+  Widget _buildResultSection() {
+    if (_errorMessage != null) {
+      return Card(
+        color: Colors.red[50],
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Text(
+            _errorMessage!,
+            style: const TextStyle(color: Colors.red),
           ),
         ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: ElevatedButton.icon(
-            icon: const Icon(Icons.camera_alt_outlined, color: Colors.white),
-            label: const Text('Take Photo'),
-            onPressed: () => _pickImage(ImageSource.camera),
-            style: _buttonStyle(),
-          ),
+      );
+    }
+
+    if (_predictionResult == null) {
+      return Opacity(
+        opacity: 0.5,
+        child: Column(
+          children: [
+            const Icon(Icons.assignment_late_outlined, size: 48),
+            const SizedBox(height: 8),
+            const Text("Upload an image to start detection"),
+          ],
+        ),
+      );
+    }
+
+    final res = _predictionResult!;
+    return Column(
+      children: [
+        _buildStatusBadge(res.isHealthy),
+        const SizedBox(height: 16),
+        _infoCard("Crop Type", res.crop, Icons.agriculture, Colors.blue),
+        _infoCard(
+          "Condition",
+          res.condition,
+          Icons.label_important,
+          Colors.orange,
+        ),
+        _detailSection(
+          "Treatment",
+          res.treatment,
+          Icons.medication,
+          Colors.green,
+        ),
+        _detailSection(
+          "Prevention",
+          res.prevention,
+          Icons.security,
+          Colors.teal,
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.blueGrey),
+          onPressed: _speakResult,
+          icon: const Icon(Icons.volume_up),
+          label: const Text("Listen in Hindi"),
         ),
       ],
     );
   }
 
-  Widget _buildScanningAnimation() {
+  Widget _buildStatusBadge(bool healthy) {
     return Container(
-      height: 300,
-      padding: const EdgeInsets.all(16.0),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (_pickedImage != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12.0),
-              child: Image.file(_pickedImage!, fit: BoxFit.contain),
-            ),
-          Positioned.fill(
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: const Color.fromARGB(255, 5, 150, 105),
-                  width: 3.0,
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: _scanLinePosition * 268,
-            left: 0,
-            right: 0,
-            child: Container(height: 3, color: Colors.redAccent),
-          ),
-          const Positioned(
-            bottom: 16,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                  ),
-                ),
-                SizedBox(width: 12),
-                Text(
-                  'Analyzing...',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      decoration: BoxDecoration(
+        color: healthy ? Colors.green[100] : Colors.red[100],
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        healthy ? "HEALTHY" : "DISEASE DETECTED",
+        style: TextStyle(
+          color: healthy ? Colors.green[800] : Colors.red[800],
+          fontWeight: FontWeight.bold,
+        ),
       ),
     );
   }
 
-  ButtonStyle _buttonStyle() {
-    return ElevatedButton.styleFrom(
-      backgroundColor: const Color.fromARGB(255, 5, 150, 105),
-      foregroundColor: Colors.white,
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0)),
-      textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-      elevation: 4,
+  Widget _infoCard(String label, String value, IconData icon, Color color) {
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: Colors.grey[200]!),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ListTile(
+        leading: Icon(icon, color: color),
+        title: Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        subtitle: Text(
+          value,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+      ),
     );
   }
 
-  Widget _buildResultDisplay() {
+  Widget _detailSection(
+    String title,
+    String content,
+    IconData icon,
+    Color color,
+  ) {
     return Container(
-      padding: const EdgeInsets.all(16.0),
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12.0),
-        border: Border.all(color: Colors.grey[300]!),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
-            spreadRadius: 1,
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withOpacity(0.2)),
       ),
-      child: _errorMessage != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: Colors.red,
-                      size: 48,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      _errorMessage!,
-                      style: const TextStyle(color: Colors.red, fontSize: 16),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : _predictionResult == null
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24.0),
-                child: Text(
-                  'Analysis results will be shown here.',
-                  style: TextStyle(color: Colors.grey, fontSize: 16),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: _predictionResult!.isHealthy
-                            ? Colors.green.withOpacity(0.1)
-                            : Colors.orange.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        _predictionResult!.isHealthy
-                            ? Icons.check_circle
-                            : Icons.warning_amber_rounded,
-                        color: _predictionResult!.isHealthy
-                            ? Colors.green
-                            : Colors.orange[700],
-                        size: 32,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _predictionResult!.isHealthy
-                                ? 'Healthy Plant'
-                                : 'Disease Detected',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: _predictionResult!.isHealthy
-                                  ? Colors.green
-                                  : Colors.orange[800],
-                            ),
-                          ),
-                          Text(
-                            '${_predictionResult!.confidence.toStringAsFixed(1)}% confident',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 24),
-                _buildInfoRow(
-                  'Crop Type',
-                  _predictionResult!.crop,
-                  Icons.agriculture,
-                ),
-                const SizedBox(height: 12),
-                _buildInfoRow(
-                  'Condition',
-                  _predictionResult!.condition,
-                  Icons.medical_services_outlined,
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.withOpacity(0.05),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.blue.withOpacity(0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        color: Colors.blue[700],
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _predictionResult!.description,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.blue[900],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Theme(
-                  data: Theme.of(
-                    context,
-                  ).copyWith(dividerColor: Colors.transparent),
-                  child: ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    title: const Text(
-                      'View All Predictions',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Color.fromARGB(255, 5, 150, 105),
-                      ),
-                    ),
-                    children: _predictionResult!.topPredictions
-                        .asMap()
-                        .entries
-                        .map((entry) {
-                          final index = entry.key;
-                          final pred = entry.value;
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: index == 0
-                                  ? Colors.green.withOpacity(0.05)
-                                  : Colors.grey.withOpacity(0.05),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: index == 0
-                                    ? Colors.green.withOpacity(0.3)
-                                    : Colors.grey.withOpacity(0.2),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    color: index == 0
-                                        ? Colors.green
-                                        : Colors.grey,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      '${index + 1}',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        pred.className.replaceAll('_', ' '),
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Confidence: ${pred.confidence.toStringAsFixed(2)}%',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.grey[600],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        })
-                        .toList(),
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value, IconData icon) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 20, color: const Color.fromARGB(255, 5, 150, 105)),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 8),
               Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey[600],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
+                title,
+                style: TextStyle(fontWeight: FontWeight.bold, color: color),
               ),
             ],
           ),
-        ),
-      ],
+          const Divider(),
+          Text(
+            content.isEmpty ? "No data available" : content,
+            style: const TextStyle(height: 1.5),
+          ),
+        ],
+      ),
     );
   }
+}
+
+// Simple Helper for the animation positioning
+class Position extends StatelessWidget {
+  final double top;
+  final Widget child;
+  const Position({super.key, required this.top, required this.child});
+  @override
+  Widget build(BuildContext context) =>
+      Positioned(top: top, left: 0, right: 0, child: child);
 }

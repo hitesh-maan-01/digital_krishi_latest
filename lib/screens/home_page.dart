@@ -11,8 +11,9 @@ import '../weather/weather_page.dart';
 import '../weather/weather_service.dart';
 import '../weather/weather_model.dart';
 import '../chatbot/chatbot_page.dart';
-import '../diseases/pages/disease_page.dart';
+import '../diseases/pages/disease_page.dart' hide Position;
 import '../marketPrice/market_price_page.dart';
+import '../farmer_labour/labour_marketplace.dart';
 import 'drip_irrigation.dart';
 import 'crop_calendar_page.dart';
 import 'organic_farming.dart';
@@ -157,55 +158,6 @@ class _HomePageState extends State<HomePage>
                   icon: const Icon(Icons.menu, color: Colors.white),
                   onPressed: () => Scaffold.of(context).openDrawer(),
                 ),
-              ),
-              StreamBuilder(
-                stream: FirebaseFirestore.instance
-                    .collection("notifications")
-                    .where("read", isEqualTo: false)
-                    .snapshots(),
-                builder: (context, snapshot) {
-                  int count = snapshot.hasData ? snapshot.data!.docs.length : 0;
-
-                  return Stack(
-                    children: [
-                      IconButton(
-                        icon: const Icon(
-                          Icons.notifications,
-                          color: Colors.white,
-                        ),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const NotificationsPage(),
-                            ),
-                          );
-                        },
-                      ),
-
-                      if (count > 0)
-                        Positioned(
-                          right: 10,
-                          top: 10,
-                          child: Container(
-                            padding: const EdgeInsets.all(5),
-                            decoration: const BoxDecoration(
-                              color: Colors.red,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              count.toString(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  );
-                },
               ),
             ],
           ),
@@ -503,9 +455,12 @@ class _HomePageState extends State<HomePage>
         "page": const DripIrrigationScreen(),
       },
       {
-        "title": "Organic Farming",
+        //   "title": "Organic Farming",
+        //   "icon": "assets/icons/fertilizer.png",
+        //   "page": const OrganicFarmingGuideScreen(),
+        "title": "Krishi Labour",
         "icon": "assets/icons/fertilizer.png",
-        "page": const OrganicFarmingGuideScreen(),
+        "page": LabourMarketplace(),
       },
       {
         "title": "Crop Recommendation",

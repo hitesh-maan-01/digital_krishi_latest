@@ -8,6 +8,8 @@ import 'screens/home_page.dart';
 import 'screens/profile_page.dart';
 import 'community/community_list_page.dart';
 import 'Authentication/onboarding_page.dart';
+import 'services/log_service.dart';
+import 'store/krishi_store_page.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 
@@ -34,6 +36,9 @@ Future<void> main() async {
 
   //notification
   WidgetsFlutterBinding.ensureInitialized();
+  await LogService.init();
+  LogService.write("App Started");
+
   await NotificationService.init();
 
   runApp(const DigitalKrishiApp());
@@ -86,6 +91,7 @@ class _MainScreenState extends State<MainScreen> {
   final List<Widget> _screens = [
     const HomePage(),
     const CommunityListPage(),
+    KrishiStorePage(),
     FarmerProfilePage(),
   ];
 
@@ -103,6 +109,10 @@ class _MainScreenState extends State<MainScreen> {
         items: const <BottomNavigationBarItem>[
           BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
           BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Community'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.shopping_cart),
+            label: 'Store',
+          ),
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
         currentIndex: _selectedIndex,
